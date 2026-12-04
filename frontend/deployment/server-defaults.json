@@ -1,0 +1,11 @@
+{
+    "application": "CustomizeManager",
+    "allowHttp": true,
+    "backendHost": "127.0.0.1",
+    "backendPort": 3001,
+    "iisSite": "CustomizeManager",
+    "iisAddress": "172.16.41.11",
+    "iisPort": 80,
+    "publicHost": "10005299V14.nisseicom.co.jp",
+    "taskName": "CustomizeManager_App"
+}

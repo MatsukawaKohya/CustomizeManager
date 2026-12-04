@@ -1,0 +1,29 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "配布ZIP作成（ビルド・検証）",
+            "type": "process",
+            "command": "node.exe",
+            "args": [
+                "${workspaceFolder}\\frontend\\scripts\\build-deployment.mjs"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}\\frontend"
+            },
+            "problemMatcher": [],
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            },
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated",
+                "clear": true
+            },
+            "runOptions": {
+                "instanceLimit": 1
+            }
+        }
+    ]
+}

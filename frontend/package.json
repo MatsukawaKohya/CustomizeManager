@@ -1,0 +1,35 @@
+{
+  "name": "frontend",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "package:deployment": "node scripts/build-deployment.mjs",
+    "test:deployment": "node --test tests/build-deployment.test.mjs",
+    "test:server-operations": "node --test tests/server-operations.test.mjs",
+    "start": "next start",
+    "lint": "eslint",
+    "test": "node --import ./scripts/register-server-only.mjs --test tests/management.test.mts tests/authentication.test.mts",
+    "test:auth-http": "node --import ./scripts/register-server-only.mjs --test tests/auth-http.test.mts",
+    "create-admin": "node --import ./scripts/register-server-only.mjs scripts/manage-admin.mts",
+    "reset-admin-password": "node --import ./scripts/register-server-only.mjs scripts/manage-admin.mts --reset-password"
+  },
+  "dependencies": {
+    "next": "16.4.6",
+    "pg": "^8.23.1",
+    "react": "19.3.0",
+    "react-dom": "19.3.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/turbopack": "4.3.3",
+    "@types/node": "^20",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "eslint": "^9",
+    "eslint-config-next": "16.4.6",
+    "tailwindcss": "4.3.3",
+    "typescript": "^5"
+  }
+}

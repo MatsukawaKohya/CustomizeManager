@@ -1,0 +1,12 @@
+frontend/node_modules/
+frontend/.next/
+/frontend/.venv/
+backend/.venv/
+backend/.env
+/app.env
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.vscode/*.local.json
+Thumbs.db
+/output/

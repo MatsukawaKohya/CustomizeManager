@@ -1,0 +1,4 @@
+{
+    "python.defaultInterpreterPath": "C:\\CustomizeManager\\frontend\\.venv\\Scripts\\python.exe",
+    "python-envs.defaultEnvManager": "ms-python.python:system"
+}
