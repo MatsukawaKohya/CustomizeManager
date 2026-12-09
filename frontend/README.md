@@ -66,7 +66,8 @@ Node.jsは127.0.0.1:3001で常駐し、IISから転送します。ファイア�
 以前の手動起動が3001番に残る場合は、初回だけそのPowerShellでCtrl+Cを押して移行してください。
 Windows・DB・Default Web Siteは停止しません。
 
-詳細はZIP内にも含める[サーバー操作手順](./deployment/README-server.md)を参照してください。
+開発PCでは[サーバー初回構築・運用手順書](../README-server.md)を参照してください。
+ZIP内には同じ内容を `README-server-setup.md` として同梱します。
 ZIPの転送・展開、初回の接続設定ファイル配置、社内ネットワークの許可範囲確認は別途必要です。
 
 配布処理の対象テスト：

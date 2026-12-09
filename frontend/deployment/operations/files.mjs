@@ -81,7 +81,8 @@ export async function verifyPackage(directory) {
     const actual = (await inventory(directory)).filter((file) => file.path !== "deployment-manifest.json");
     verifyInventory(manifest.files, actual);
     const required = ["server.js", join(".next", "BUILD_ID"), "server-defaults.json",
-        join("operations", "run-server.mjs"), join("operations", "manage-server.mjs"), "Start-App.cmd", "Stop-App.cmd", "Update-App.cmd"];
+        join("operations", "run-server.mjs"), join("operations", "manage-server.mjs"),
+        "README-server.md", "README-server-setup.md", "Start-App.cmd", "Stop-App.cmd", "Update-App.cmd"];
     if (required.some((path) => !actual.some((file) => file.path === path))) throw new Error("サーバー操作用ファイルが不足しています。");
     if (info.platform !== process.platform || info.architecture !== process.arch ||
         info.nodeMajor !== Number(process.versions.node.split(".")[0])) {

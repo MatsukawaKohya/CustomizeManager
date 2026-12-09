@@ -5,8 +5,52 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:http";
 import {
-    acquireBuildLock, copyDeployment, inventory, verifyInventory, verifyRunningServer, zipRoundTrip
+    acquireBuildLock, addServerSetupGuide, copyDeployment, inventory, verifyInventory,
+    verifyRunningServer, zipRoundTrip
 } from "../scripts/build-deployment.mjs";
+import { verifyPackage, writeManifest } from "../deployment/operations/files.mjs";
+
+test("the full root server setup guide is copied into every deployable package", async () => {
+    const root = await mkdtemp(join(tmpdir(), "cm-server-guide-"));
+    try {
+        const repository = join(root, "repository");
+        const payload = join(root, "deployment");
+        await mkdir(repository);
+        await mkdir(payload);
+        await writeFile(join(repository, "README-server.md"), "# Detailed setup guide\nNo secrets.\n");
+        await writeFile(join(payload, "README-server.md"), "# ZIP operation shortcuts\n");
+        await addServerSetupGuide(repository, payload);
+        assert.equal(await readFile(join(payload, "README-server-setup.md"), "utf8"), "# Detailed setup guide\nNo secrets.\n");
+        assert.equal(await readFile(join(payload, "README-server.md"), "utf8"), "# ZIP operation shortcuts\n");
+    } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("a distributable package must include the first-time server setup guide", async () => {
+    const root = await mkdtemp(join(tmpdir(), "cm-package-guide-test-"));
+    try {
+        await mkdir(join(root, ".next"), { recursive: true });
+        await mkdir(join(root, "operations"), { recursive: true });
+        const files = [
+            "server.js", ".next/BUILD_ID", "server-defaults.json",
+            "operations/run-server.mjs", "operations/manage-server.mjs",
+            "README-server.md", "README-server-setup.md",
+            "Start-App.cmd", "Stop-App.cmd", "Update-App.cmd"
+        ];
+        for (const file of files) await writeFile(join(root, file), "package verification fixture");
+        await writeFile(join(root, ".next", "BUILD_ID"), "fixture");
+        const info = {
+            application: "CustomizeManager", nodeMajor: Number(process.versions.node.split(".")[0]),
+            platform: process.platform, architecture: process.arch
+        };
+        await writeFile(join(root, "deployment-info.json"), JSON.stringify(info));
+        await writeManifest(root);
+        assert.deepEqual(await verifyPackage(root), info);
+        await rm(join(root, "README-server-setup.md"));
+        await rm(join(root, "deployment-manifest.json"));
+        await writeManifest(root);
+        await assert.rejects(() => verifyPackage(root), /操作用ファイルが不足/);
+    } finally { await rm(root, { recursive: true, force: true }); }
+});
 
 test("deployment copying and ZIP round-trip preserve hidden assets, materialize junctions and exclude environment files", {
     skip: process.platform !== "win32"

@@ -129,6 +129,10 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 `], { env: { ...process.env, CM_PAYLOAD: payload, CM_ARCHIVE: archive, CM_EXTRACTED: extracted } });
 }
 
+export async function addServerSetupGuide(repository, payload) {
+    await copyFile(join(repository, "README-server.md"), join(payload, "README-server-setup.md"));
+}
+
 async function localGet(url) {
     // Smoke-test requests stay on loopback, even when a corporate proxy is configured.
     const agent = new Agent({ keepAlive: false, proxyEnv: {} });
@@ -268,6 +272,7 @@ export async function main() {
         await copyDeployment(join(frontend, "public"), join(payload, "public"));
         await copyDeployment(join(frontend, ".next", "static"), join(payload, ".next", "static"));
         await copyDeployment(join(frontend, "deployment"), payload);
+        await addServerSetupGuide(workspace, payload);
         if ((await readFile(join(frontend, ".next", "BUILD_ID"), "utf8")).trim() !== buildId) {
             throw new Error("コピー中に別のビルドが行われました。再実行してください。");
         }
