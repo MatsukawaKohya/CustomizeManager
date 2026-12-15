@@ -1,11 +1,11 @@
-# カスタマイズ照会システム アーキテクチャ設計書
+# GrowOne財務会計 カスタマイズ照会システム アーキテクチャ設計書
 
 | 項目 | 内容 |
 | --- | --- |
 | 文書 | アーキテクチャ設計書（architecture.md） |
 | 対象 | 財務会計システム カスタマイズ照会システム（内部名：CustomizeManager）、付帯の取込ツール（CustomizeListIntegrator）、配布・サーバー操作スクリプト |
-| 版／更新日 | 1.1 ／ 2026-12-04 |
-| 情報基準日 | 2026-12-03（ソースコード・SQL・設定ファイル・スクリプトを解析した時点）。Git管理に関する記載のみ2026-12-04に更新 |
+| 版／更新日 | 1.2 ／ 2026-12-15 |
+| 情報基準日 | 基礎解析は2026-12-03。0.4節と関連箇所は12月14日確認と12月15日実DB・配布・起動検証を反映。旧行番号・規模・取込ツール解析は当時の記録 |
 | 前提資料 | [system-overview.md](./system-overview.md)（版1.4）。業務・利用者・画面・テーブル・運用状況はそちらを正とし、本書は実装の構造をソースから記載する |
 | 位置付け | AI及び保守担当者向けの正本（アーキテクチャ・実装構造） |
 
@@ -51,6 +51,28 @@
 | 対象外 | 本番サーバー、実DB、Redmine、共有フォルダー上のExcel・CSVの実体 | — | ソースから判断できない事項は「要確認」 |
 
 ---
+
+### 0.4 2026-12-14の実装更新
+
+**本節を最新実装とし、後続章の旧コード・編集範囲・ファイル規模等と異なる箇所は本節を優先する。**
+基礎解析の行番号と外部取込ツールの記録は、2026-12-03時点のスナップショットとして残す。
+
+実DB適用・最終配布版更新・公開起動確認は2026-12-15に完了。19区分168件・74編集可否、144法人・19,172明細と全元キー保持、孤立0件を確認。
+型・lint・ユニット・ビルド、移行／全機能の実DBROLLBACK、19,178行12列CSVの独立パース、公開名称／favicon／全配布ハッシュを検証した。
+`getMetadata`はPoolでは並列、トランザクションの単一Clientでは直列取得し、pgの同時query警告を避ける。
+
+- `customizations.ts`はヘッダ40／明細34項目を編集コード001～074へ明示対応させる。検索は63追加項目＋3基本条件。
+- `FieldGrid`と入力検証は`m_kbn`019の機能コード1を参照する。`updateRecord`／`createCorporation`は設定行を共有ロックし、権限・設定・型・マスター有効値をサーバーで再確認する。
+- `m_kbn`に`func_code1`～`func_code5`を追加。区分001～019、コード3桁へ移行。国公立／私学の稼働Verは004／005を使い分ける。
+- 移行は[基本設計対応SQL](./database/20261214_align_basic_design_categories.sql)の単一DOで原子的に行う。既知の参照と承認済み拠点だけ変換し、未対応の原文を保持。件数・非区分項目・外部キーを検証し、異常時は中止する。
+- 編集は法人特定後の一覧からヘッダまたは明細へ進み、1対象のみ保存する。新規はヘッダのみで、管理者・編集者を許可。明細新規・複製・削除は提供しない。
+- `POST /api/corporations/search`でJSON検索／全件CSVを提供。20件・各1000文字の有効条件がIISで414となる実測を受け、URLに条件を載せない。従来GET検索は互換維持。
+- 検索条件はAND、拠点の複数値はIN。型別の完全／部分／以上／以下をパラメーター化し、登録更新日時は日付へ比較変換する。
+- 一覧と全件出力は同じ検索・並び順生成を使用。ソート項目は許可リスト、同順位は法人・年度・項番・明細IDで安定化。JSON集約も行番号で順序を保証する。
+- CSVは読取専用・REPEATABLE READのスナップショットから生成。UTF-8 BOM、同12列、引用符・改行保持、数式保護。クライアントはJSONエラーや異なるMIMEをダウンロードしない。
+- アプリ名はGrowOne財務会計、faviconは提供NCNU.ico。ローカル担当者認証・権限・セッション・配布／サーバー操作基盤は維持。AD・AI・定期取込は今回の確認により保留。
+
+詳細な仕様・確認結果・検証方法は[frontend/README.md](./frontend/README.md)と[DESIGN_REVIEW.md](./frontend/DESIGN_REVIEW.md)を参照。
 
 ## 1. 全体構成図
 
@@ -147,7 +169,7 @@ flowchart LR
 | 責務 | 実装（実装から読み取れる事実） | 根拠 |
 | --- | --- | --- |
 | 画面の表示と切替 | 1ページ（`/`）の中で、認証状態により3種のトップ画面（ログイン・初期パスワード変更・メイン）を切り替え、メインでは8種の画面（`home`・`editSearch`・`inquiry`・`searchResults`・`detail`・`editDetail`・`history`・`master`）を `state` で切り替える。URLは変わらず、`next/link`・`next/navigation`・router・Server Actionsは使わない | `page.tsx:20-26,262-442` |
-| 項目定義による画面の組立て | ヘッダ40項目・ボディ34項目・検索項目59の定義（`HEADER_FIELDS`・`BODY_FIELDS`・`SEARCH_FIELDS`）から、参照・編集のフォームと検索条件を描画する。取込項目は読み取り専用で、編集できるのはFSE項目など `editable: true` の項目だけ | `lib/customizations.ts:14-148`、`components/customization-form.tsx` |
+| 項目定義による画面の組立て | ヘッダ40項目・ボディ34項目・追加検索63項目。区分019の機能コード1で編集を制御し、キー・登録更新情報は常時保護 | `lib/customizations.ts`、`components/customization-form.tsx` |
 | API呼出し | `requestJson`（`fetch` のラッパー）経由の15箇所（`cache: "no-store"`）。応答の検証、エラーの変換、401時の `customize-session-invalid` イベント通知 | `lib/client-api.ts`、`page.tsx` ほか |
 | 入力の補助と形式チェック | HTML属性（`required`・`maxLength`・`pattern`・`min`・`max`・`step`）とJavaScript（保存時に無効な入力欄のタブへ移動して `reportValidity()`）。**最終的な検証はサーバーが行う** | `page.tsx:364-374`、第9.2節 |
 | 変更項目の抽出と送信 | 保存時に、元の値と下書きを比較して変更のあった編集可能な項目だけを `PATCH` で送る。空白のみはNULL、数値は数値として比較する | `page.tsx:39-48` |
@@ -171,7 +193,7 @@ Backendは、Next.jsのRoute Handler（`app/api`）とサーバー専用ライ�
 | 認可 | 権限（admin・editor・viewer）の判定、初期パスワード未変更の担当者の制限。更新系はトランザクションの外と中の2回、セッションと権限を検証する | `lib/auth.server.ts:107-116`、`lib/staff.ts:62-68` |
 | 入力の検証 | 受信時（`Content-Type`・`Origin`・本文サイズ・UTF-8・JSON構文）と、許可項目・型・文字数・形式・列挙値・必須の検査。検索条件の項目IDも許可リストで照合する | `lib/api.server.ts:33-63`、`lib/customizations.ts`、`lib/staff.ts`、第9.2節 |
 | データの参照 | 検索（法人×ボディの結合、条件・ページ指定）、詳細、メタデータ（区分マスタ・法人の選択肢・件数）、更新履歴、区分マスタ一覧、担当者一覧のSQL | `lib/customizations-db.server.ts`、`lib/staff-db.server.ts` |
-| データの更新 | 法人（ヘッダ）・明細（ボディ）のFSE項目の更新、区分マスタの追加・更新、担当者の追加・更新・パスワード設定・停止解除。**取込項目の更新、法人・明細の新規登録・削除は行わない**（`/api/corporations` の `POST`・`PUT`・`DELETE` は405） | `updateRecord`・`saveMaster`・`saveStaff`、`app/api/corporations/route.ts` |
+| データの更新 | 許可項目のヘッダ／明細別更新、ヘッダのみ新規登録、区分マスター（機能コード1～5を含む）と担当者の保守。明細新規・複製・削除は行わない | `createCorporation`・`updateRecord`・`saveMaster`・`saveStaff`、`app/api/corporations/route.ts` |
 | 更新の整合性 | トランザクション、行ロック（`FOR UPDATE`・`FOR SHARE`）、楽観ロック（`xmin`・`record_version`）、アドバイザリーロック、ロック待ち5秒・SQL実行15秒のタイムアウト | 第9.3節 |
 | 変更履歴の記録 | 更新と同じトランザクションの中で、変更した項目ごとに `wg_cust_change_history` へ記録する。パスワードの値は記録しない | 第8.1節 |
 | 接続設定の解決 | 接続文字列、または `PGHOST`／`DB_HOST` などの個別変数。未設定なら、開発時は `backend/.env` を読む。不足は `DatabaseConfigurationError`（503） | `customizations-db.server.ts:18-52`、第7.1.1項 |
@@ -188,7 +210,7 @@ Backendは、Next.jsのRoute Handler（`app/api`）とサーバー専用ライ�
 
 | テーブル | 役割 | Webアプリでの操作 | 根拠 |
 | --- | --- | --- | --- |
-| `wg_houzin_cust_head` | 法人ごとのヘッダ（法人・環境情報） | 参照、FSE項目の更新（新規登録・削除なし） | `customizations-db.server.ts:99-105,162,190,240,274` |
+| `wg_houzin_cust_head` | 法人ごとのヘッダ（法人・環境情報） | 参照、許可項目更新、新規登録。削除なし | `customizations-db.server.ts` |
 | `wg_houzin_cust_body` | カスタマイズ1件ごとのボディ（明細） | 参照、FSE項目の更新（新規登録・削除なし） | 同:105-111,163,191,246,274 |
 | `m_kbn` | 区分マスタ（画面の選択肢） | 参照、追加・更新（削除なし。無効化は `del_flg`） | 同:88,229,318-353 |
 | `wg_cust_change_history` | 画面からの変更の履歴 | 追加（更新と同じトランザクション）、参照（新しい順に最大20行） | 同:85,208,294、`staff-db.server.ts:48` |
@@ -1975,3 +1997,4 @@ IISのアクセスログ・エラーログ、PostgreSQLのサーバーログに�
 | 版 | 日付 | 内容 |
 | --- | --- | --- |
 | 1.0 | 2026-12-03 | 初版。ソースコード・SQL・設定ファイル・スクリプト・取込ツール・初回DB登録スクリプトの解析結果をまとめた |
+| 1.2 | 2026-12-15 | 基本設計確認に基づく区分・編集可否・参照コード移行、法人単位編集とヘッダ追加、検索・全件ソート／CSV、名称・アイコンを実装・実DB適用・配布起動確認。旧解析は時点を明示して保持 |

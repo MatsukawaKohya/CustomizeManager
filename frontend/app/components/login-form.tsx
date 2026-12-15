@@ -61,7 +61,7 @@ export function LoginForm({ checking, message, onAuthenticated }: {
         catch (failure: unknown) { setMicrosoftMessage(errorMessage(failure)); }
     }
     return <section className="login">
-        <div className="hero"><h1>財務会計システム<br />カスタマイズ照会システム</h1></div>
+        <div className="hero"><h1>GrowOne財務会計<br />カスタマイズ照会システム</h1></div>
         <div className="loginSide"><form className="card loginCard" onSubmit={(event) => { event.preventDefault(); void login(); }}>
             <h2>ログイン</h2>
             <div className="field"><label htmlFor="login-user">ログオンID</label>

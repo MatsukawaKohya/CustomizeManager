@@ -64,11 +64,11 @@ export function CorporationPicker({ metadata, product, onSelect, onClose }: {
                 <caption className="sr-only">法人識別子の検索結果</caption>
                 <thead><tr><th>選択</th><th>製品区分</th><th>法人識別子</th><th>法人名</th><th>法人区分</th></tr></thead>
                 <tbody>{rows.map((row) => <tr key={`${row.product_kbn}:${row.houzin_id}`}>
-                    <td><button className="link" type="button" aria-label={`${row.product_kbn === "1" ? "国立版" : "私学版"} ${row.houzin_name}を選択`}
+                    <td><button className="link" type="button" aria-label={`${row.product_kbn === "001" ? "国公立版" : "私学版"} ${row.houzin_name}を選択`}
                         onClick={() => onSelect(row)}>選択</button></td>
-                    <td>{displayValue(row.product_kbn, { label: "製品区分", master: "0002" }, metadata.masters)}</td>
+                    <td>{displayValue(row.product_kbn, { label: "製品区分", master: "001" }, metadata.masters)}</td>
                     <td>{row.houzin_id}</td><td>{row.houzin_name}</td>
-                    <td>{displayValue(row.houzin_type_kbn, { label: "法人区分", master: "0001" }, metadata.masters)}</td>
+                    <td>{displayValue(row.houzin_type_kbn, { label: "法人区分", master: "002" }, metadata.masters)}</td>
                 </tr>)}
                 {!rows.length && <tr><td colSpan={5}>条件に一致する法人がありません。</td></tr>}
                 </tbody>

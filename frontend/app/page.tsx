@@ -10,12 +10,12 @@ import { LoginForm } from "./components/login-form";
 import { PasswordChangeForm } from "./components/password-change-form";
 import { canEdit, ROLE_NAMES, type SessionUser } from "./lib/staff";
 import {
-    BODY_FIELDS, HEADER_FIELDS, INITIAL_SEARCH,
+    BODY_FIELDS, fieldEditable, HEADER_FIELDS, INITIAL_SEARCH, SEARCH_FIELDS,
     type FieldValues, type HistoryRow, type Metadata,
-    type RecordDetail, type RecordKey, type SearchConditions,
+    type MasterRow, type RecordDetail, type RecordKey, type SearchColumnKey, type SearchConditions,
     type SearchResult, type SearchRow
 } from "./lib/customizations";
-import { errorMessage, requestJson, SESSION_INVALID_EVENT } from "./lib/client-api";
+import { errorMessage, requestCsv, requestJson, SESSION_INVALID_EVENT } from "./lib/client-api";
 
 type Page = "home" | "editSearch" | "inquiry" | "searchResults" | "detail" | "editDetail" | "history" | "master";
 const TITLES: Record<Page, string> = {
@@ -36,9 +36,15 @@ function recordParams(key: RecordKey) {
     return params;
 }
 
-function changes(original: FieldValues, draft: FieldValues, fields: typeof HEADER_FIELDS): FieldValues {
+function searchInput(conditions: SearchConditions, page = 1) {
+    return { product: conditions.product, corporationProduct: conditions.corporationProduct,
+        identifier: conditions.identifier, corporationType: conditions.corporationType,
+        filters: conditions.filters, sort: conditions.sort, direction: conditions.direction, page, pageSize: 50 };
+}
+
+function changes(original: FieldValues, draft: FieldValues, fields: typeof HEADER_FIELDS, masters: readonly MasterRow[]): FieldValues {
     return Object.fromEntries(Object.entries(draft).filter(([field, value]) => {
-        if (!fields[field]?.editable) return false;
+        if (!fields[field] || !fieldEditable(fields[field], masters)) return false;
         const next = value?.trim() ? value : null;
         const previous = original[field] ?? null;
         if (fields[field].kind === "decimal" && next !== null && previous !== null &&
@@ -63,6 +69,11 @@ export default function Home() {
     const [applied, setApplied] = useState<SearchConditions>(INITIAL_SEARCH);
     const [results, setResults] = useState<SearchResult | null>(null);
     const [searchBusy, setSearchBusy] = useState(false);
+    const [exportBusy, setExportBusy] = useState(false);
+    const [newCorporation, setNewCorporation] = useState<{
+        product: string; identifier: string; name: string; header: FieldValues;
+    } | null>(null);
+    const [creationError, setCreationError] = useState("");
     const [record, setRecord] = useState<RecordDetail | null>(null);
     const [draftHeader, setDraftHeader] = useState<FieldValues>({});
     const [draftBody, setDraftBody] = useState<FieldValues>({});
@@ -78,10 +89,14 @@ export default function Home() {
     const [historyReturn, setHistoryReturn] = useState<"detail" | "editDetail">("detail");
     const requestController = useRef<AbortController | null>(null);
     const headingRef = useRef<HTMLHeadingElement>(null);
-    const headerChanges = record ? changes(record.header, draftHeader, HEADER_FIELDS) : {};
-    const bodyChanges = record?.body ? changes(record.body, draftBody, BODY_FIELDS) : {};
+    const headerChanges = record?.bodyId === null ? changes(record.header, draftHeader, HEADER_FIELDS, metadata?.masters ?? []) : {};
+    const bodyChanges = record?.body ? changes(record.body, draftBody, BODY_FIELDS, metadata?.masters ?? []) : {};
     const dirty = Object.keys(headerChanges).length + Object.keys(bodyChanges).length > 0;
+    const creationDirty = Boolean(newCorporation && (newCorporation.product || newCorporation.identifier ||
+        newCorporation.name || Object.values(newCorporation.header).some((value) => value?.trim())));
     const editing = page === "editDetail" && user !== null && canEdit(user);
+    const selectedCorporation = metadata?.corporations.find((corporation) =>
+        corporation.product_kbn === applied.corporationProduct && corporation.houzin_id === applied.identifier);
 
     const clearLogin = useCallback((message: string) => {
         requestController.current?.abort();
@@ -89,6 +104,7 @@ export default function Home() {
         setMetadata(null); setMetadataError(""); setRecord(null); setResults(null);
         setDraftHeader({}); setDraftBody({}); setEditConditions(INITIAL_SEARCH); setViewConditions(INITIAL_SEARCH);
         setHistory([]); setPicker(null); setPasswordDialog(false); setError(""); setSaveError(""); setNotice("");
+        setNewCorporation(null); setCreationError(""); setExportBusy(false);
         setSearchBusy(false); setDetailBusy(false); setHistoryBusy(false); setSaving(false);
     }, []);
 
@@ -124,11 +140,11 @@ export default function Home() {
     useEffect(() => () => requestController.current?.abort(), []);
 
     useEffect(() => {
-        if (!dirty && !saving) return;
+        if (!dirty && !creationDirty && !saving) return;
         const beforeUnload = (event: BeforeUnloadEvent) => { event.preventDefault(); };
         window.addEventListener("beforeunload", beforeUnload);
         return () => window.removeEventListener("beforeunload", beforeUnload);
-    }, [dirty, saving]);
+    }, [dirty, creationDirty, saving]);
 
     useEffect(() => { headingRef.current?.focus(); }, [page]);
 
@@ -153,30 +169,33 @@ export default function Home() {
         }
         if (!discardAllowed()) return;
         requestController.current?.abort();
-        setSearchBusy(false); setDetailBusy(false); setHistoryBusy(false); setError("");
+        setSearchBusy(false); setDetailBusy(false); setHistoryBusy(false); setExportBusy(false); setError("");
+        if (next === "editSearch" || next === "inquiry" || next === "master") setMetadataRefresh((value) => value + 1);
         setPage(next);
     }
 
     async function runSearch(conditions: SearchConditions, selectedMode: "edit" | "view", pageNumber = 1) {
         if (!user || (selectedMode === "edit" && !canEdit(user))) { setError("編集対象検索を利用する権限がありません。"); return; }
+        if (selectedMode === "edit" && (!conditions.identifier || !conditions.corporationProduct)) {
+            setError("編集では、先に法人識別子の選択から対象法人を特定してください。");
+            return;
+        }
         requestController.current?.abort();
         const controller = new AbortController();
         requestController.current = controller;
         setApplied(conditions); setMode(selectedMode); setPage("searchResults");
         setSearchBusy(true); setError(""); setResults(null);
-        const params = new URLSearchParams({
-            product: conditions.product, corporationProduct: conditions.corporationProduct,
-            identifier: conditions.identifier, corporationType: conditions.corporationType,
-            filters: JSON.stringify(conditions.filters), page: String(pageNumber), pageSize: "50"
-        });
         try {
-            const data = await requestJson<SearchResult>(`/api/corporations?${params}`, { signal: controller.signal });
+            const data = await requestJson<SearchResult>("/api/corporations/search", { method: "POST",
+                headers: { "Content-Type": "application/json" }, body: JSON.stringify(searchInput(conditions, pageNumber)),
+                signal: controller.signal });
             if (!controller.signal.aborted) setResults(data);
         } catch (failure: unknown) { if (!controller.signal.aborted) setError(errorMessage(failure)); }
         finally { if (!controller.signal.aborted) setSearchBusy(false); }
     }
 
-    async function openRecord(row: SearchRow) {
+    async function openRecord(row: Pick<SearchRow, "product_kbn" | "houzin_id" | "body_id">, edit = mode === "edit") {
+        if (edit && (!user || !canEdit(user))) { setError("編集する権限がありません。"); return; }
         requestController.current?.abort();
         const controller = new AbortController();
         requestController.current = controller;
@@ -187,7 +206,7 @@ export default function Home() {
             const data = await requestJson<{ record: RecordDetail }>(`/api/corporations?${params}`, { signal: controller.signal });
             if (!controller.signal.aborted) {
                 setRecord(data.record); setDraftHeader({ ...data.record.header }); setDraftBody({ ...data.record.body });
-                setTab("head"); setPage(mode === "edit" ? "editDetail" : "detail");
+                setTab(edit && data.record.body ? "body" : "head"); setPage(edit ? "editDetail" : "detail");
             }
         } catch (failure: unknown) { if (!controller.signal.aborted) setError(errorMessage(failure)); }
         finally { if (!controller.signal.aborted) setDetailBusy(false); }
@@ -211,8 +230,67 @@ export default function Home() {
                 corporation.product_kbn === result.record.product && corporation.houzin_id === result.record.identifier ?
                     { ...corporation, houzin_type_kbn: result.record.header.houzin_type_kbn } : corporation) }));
             setNotice(result.changes ? `${result.changes}項目をCus一覧DBに保存しました。更新履歴にも反映しました。` : "変更はありません。");
+            setMetadataRefresh((value) => value + 1);
+            await runSearch(applied, mode, results?.page ?? 1);
+            setError((current) => current ? `保存は完了しましたが、検索結果を再取得できませんでした。${current}` : current);
         } catch (failure: unknown) { setSaveError(errorMessage(failure)); }
         finally { setSaving(false); }
+    }
+
+    async function createHeader() {
+        if (!newCorporation || saving) return;
+        if (!user || !canEdit(user)) { setCreationError("法人情報を登録する権限がありません。"); return; }
+        setSaving(true); setCreationError("");
+        try {
+            const { record: created } = await requestJson<{ record: RecordDetail }>("/api/corporations", {
+                method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(newCorporation)
+            });
+            const name = created.header.houzin_name;
+            if (typeof name !== "string" || !name.trim()) {
+                throw new Error("登録応答に法人名がありません。再登録せず、法人情報を再取得してください。");
+            }
+            const conditions: SearchConditions = { ...INITIAL_SEARCH, product: created.product,
+                corporationProduct: created.product, identifier: created.identifier,
+                corporationName: name };
+            setNewCorporation(null); setEditConditions(conditions); setMetadataRefresh((value) => value + 1);
+            setNotice("法人/環境情報を登録しました。カスタマイズ明細は作成していません。");
+            await runSearch(conditions, "edit");
+            setError((current) => current ? `法人情報の登録は完了しましたが、検索結果を再取得できませんでした。${current}` : current);
+        } catch (failure: unknown) { setCreationError(errorMessage(failure)); }
+        finally { setSaving(false); }
+    }
+
+    function closeCreation() {
+        if (!creationDirty || window.confirm("入力中の法人情報を破棄して閉じますか？")) setNewCorporation(null);
+    }
+
+    function sortResults(column: SearchColumnKey) {
+        const conditions: SearchConditions = { ...applied, sort: column,
+            direction: applied.sort === column && applied.direction === "asc" ? "desc" : "asc" };
+        const update = mode === "edit" ? setEditConditions : setViewConditions;
+        update((current) => ({ ...current, sort: conditions.sort, direction: conditions.direction }));
+        void runSearch(conditions, mode);
+    }
+
+    async function exportResults() {
+        if (!results || exportBusy || searchBusy) return;
+        requestController.current?.abort();
+        const controller = new AbortController();
+        requestController.current = controller;
+        setExportBusy(true); setError("");
+        try {
+            const blob = await requestCsv("/api/corporations/search", { method: "POST",
+                headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...searchInput(applied), export: "csv" }),
+                signal: controller.signal });
+            if (controller.signal.aborted) return;
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = url; link.download = `GrowOne_カスタマイズ一覧_${new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" })}.csv`;
+            try { document.body.append(link); link.click(); }
+            finally { link.remove(); window.setTimeout(() => URL.revokeObjectURL(url), 1000); }
+            setNotice("検索条件に一致する全件のCSVを出力しました。");
+        } catch (failure: unknown) { if (!controller.signal.aborted) setError(errorMessage(failure)); }
+        finally { setExportBusy(false); }
     }
 
     async function showHistory() {
@@ -264,7 +342,7 @@ export default function Home() {
     }} />;
 
     if (user.password_change_required) return <section className="login">
-            <div className="hero"><h1>財務会計システム<br />カスタマイズ照会システム</h1></div>
+            <div className="hero"><h1>GrowOne財務会計<br />カスタマイズ照会システム</h1></div>
             <div className="loginSide"><div className="card loginCard">
                 <h2>初期パスワード変更</h2>
                 <p className="note">{user.tanto_name}さん、初期パスワードを変更してから利用してください。</p>
@@ -277,7 +355,7 @@ export default function Home() {
     return <section className="shell">
         <a className="skipLink" href="#main-content">本文へ移動</a>
         <aside className="side">
-            <div className="brand">カスタマイズ照会システム</div>
+            <div className="brand">GrowOne財務会計<br />カスタマイズ照会システム</div>
             <nav aria-label="メインメニュー">{NAVIGATION.map((item) =>
                 <button key={item.page} type="button" className={`nav${activeNavigation() === item.page ? " active" : ""}`}
                     aria-current={activeNavigation() === item.page ? "page" : undefined}
@@ -302,16 +380,19 @@ export default function Home() {
                         onClick={() => void runSearch(applied, mode)}>再取得</button>}
                 </div>}
                 {detailBusy && <p className="sub" role="status">詳細を読み込み中です…</p>}
+                {metadata && Object.keys(metadata.legacyChoices).length > 0 && <p className="note">
+                    設計の選択肢に一致しない既存値は原文を保持しています。「未対応の既存値」として表示し、検索値から選択できます。
+                </p>}
 
                 {page === "home" && <>
                     <div className="head"><div><h2 ref={headingRef} tabIndex={-1}>メニュー</h2>
                         <p className="sub">法人別の環境情報とカスタマイズ履歴を確認します。</p></div></div>
                     <div className="cards">
-                        <button className="card menu" type="button" disabled={!canEdit(user)} onClick={() => navigate("editSearch")}><b>編集</b>編集対象を検索し、登録・更新</button>
+                        <button className="card menu" type="button" disabled={!canEdit(user)} onClick={() => navigate("editSearch")}><b>編集</b>法人を選択して情報・明細を編集。法人情報の新規登録</button>
                         <button className="card menu" type="button" onClick={() => navigate("inquiry")}><b>照会</b>法人・カスタマイズを検索、確認</button>
                         <button className="card menu" type="button" disabled={user.role !== "admin"} onClick={() => navigate("master")}><b>マスタメンテナンス</b>管理者のみ利用可能</button>
                     </div>
-                    <p className="sub modeNotice">担当者マスタの権限で操作範囲を制限しています。取込項目はすべての利用者で読み取り専用です。</p>
+                    <p className="sub modeNotice">権限と区分マスターの編集可否設定で操作範囲を制限します。明細の新規登録・複製・削除は画面から行えません。</p>
                     <div className="sync">データ同期日：{metadata?.latestRegistration?.slice(0, 10).replaceAll("-", ".") ?? "未確認"}
                         <div>最新のデータ登録日時から表示（同期履歴は未管理）</div>
                         {metadata && <div>法人 {metadata.headerCount}件 ／ カスタマイズ {metadata.bodyCount.toLocaleString("ja-JP")}件</div>}
@@ -321,10 +402,11 @@ export default function Home() {
                 {(page === "editSearch" || page === "inquiry") && <>
                     <div className="head"><div><h2 ref={headingRef} tabIndex={-1}>{TITLES[page]}</h2>
                         <p className="sub">条件を指定し、次画面で検索結果を確認します。</p></div>
-                        {page === "editSearch" && <button className="btn primary" type="button" disabled
-                            title="法人・明細の追加は取込で管理します。" aria-describedby="new-registration-note">＋ 新規登録</button>}
+                        {page === "editSearch" && <button className="btn primary" type="button" disabled={!metadata}
+                            onClick={() => { setCreationError(""); setNewCorporation({ product: "", identifier: "", name: "", header: {} }); }}>
+                            ＋ 法人情報の新規登録</button>}
                     </div>
-                    {page === "editSearch" && <p className="sub" id="new-registration-note">今回は既存データのFSEメンテナンス項目のみ更新できます。新規登録・複製・削除は対象外です。</p>}
+                    {page === "editSearch" && <p className="sub">法人情報（ヘッダ）のみ新規登録できます。明細はカスタマイズ一覧から取得・更新する運用を予定しています。定期取込機能は未実装です。</p>}
                     <SearchPanel prefix={page === "editSearch" ? "edit" : "view"}
                         conditions={page === "editSearch" ? editConditions : viewConditions}
                         metadata={metadata} disabled={!metadata}
@@ -337,30 +419,46 @@ export default function Home() {
                     <div className="head"><div><h2 ref={headingRef} tabIndex={-1}>
                         {mode === "edit" ? "編集対象検索結果" : "検索結果／カスタマイズ一覧"}</h2>
                         <p className="sub">{mode === "edit" ? "編集" : "照会"}するデータを選択してください。</p></div>
+                        <button className="btn secondary" type="button" disabled={searchBusy || detailBusy || exportBusy || !results}
+                            onClick={() => void exportResults()}>{exportBusy ? "CSV出力中…" : "全件CSV出力"}</button>
                         <button className="btn secondary" type="button" onClick={() => navigate(mode === "edit" ? "editSearch" : "inquiry")}>検索条件へ戻る</button>
                     </div>
-                    <CorporationTable result={results} mode={mode} busy={searchBusy || detailBusy} failed={Boolean(error) && !results}
+                    {mode === "edit" && <div className="panel">
+                        <div className="head"><div><h3>{applied.identifier} {selectedCorporation?.houzin_name ?? applied.corporationName}</h3>
+                            <p className="sub">法人情報の編集と、下の一覧から選ぶ明細の編集は別々に保存します。</p></div>
+                            <button className="btn primary" type="button" disabled={detailBusy || searchBusy || !selectedCorporation}
+                                onClick={() => selectedCorporation && void openRecord({ product_kbn: selectedCorporation.product_kbn,
+                                    houzin_id: selectedCorporation.houzin_id, body_id: null })}>法人/環境情報を編集</button>
+                        </div>
+                    </div>}
+                    <CorporationTable result={results} mode={mode} busy={searchBusy || detailBusy || exportBusy} failed={Boolean(error) && !results}
                         masters={metadata?.masters ?? []}
+                        sort={applied.sort} direction={applied.direction} onSort={sortResults}
                         onOpen={(row) => void openRecord(row)} onPage={(value) => void runSearch(applied, mode, value)} />
                 </>}
 
                 {(page === "detail" || page === "editDetail") && record && <>
-                    <div className="head"><div><h2 ref={headingRef} tabIndex={-1}>{TITLES[page]}</h2>
+                    <div className="head"><div><h2 ref={headingRef} tabIndex={-1}>{editing ?
+                        record.bodyId === null ? "法人/環境情報編集" : "カスタマイズ明細編集" : TITLES[page]}</h2>
                         <p className="sub">{record.identifier} {record.header.houzin_name}
                             {record.body && ` ／ ${record.body.fiscal_year}年度　項番 ${record.body.customize_no}`}</p></div>
                         <div className="stackActions">
                             <button className="btn secondary" type="button" disabled={saving} onClick={backToResults}>検索結果へ戻る</button>
                             <button className="btn secondary" type="button" disabled={saving} onClick={() => void showHistory()}>更新履歴</button>
-                            {!editing && canEdit(user) && <button className="btn primary" type="button" onClick={() => { setSaveError(""); setPage("editDetail"); }}>編集</button>}
+                            {!editing && canEdit(user) && <button className="btn primary" type="button" disabled={tab === "body" && !record.body}
+                                onClick={() => void openRecord({ product_kbn: record.product, houzin_id: record.identifier,
+                                    body_id: tab === "head" ? null : record.bodyId }, true)}>
+                                {tab === "head" ? "法人情報を編集" : "明細を編集"}</button>}
                         </div>
                     </div>
-                    {editing && <p className="note">FSEメンテナンス項目のみ編集できます。カスタマイズ一覧の取込項目と登録・更新情報は読み取り専用です。</p>}
-                    <div className="tabs" role="tablist" aria-label="詳細の切り替え">
+                    {editing && <p className="note">{record.bodyId === null ? "法人/環境情報" : "このカスタマイズ明細"}のみ更新します。
+                        編集できる項目は区分マスター019の機能コード1で管理します。主キー・登録更新情報は自動管理です。</p>}
+                    {!editing && <div className="tabs" role="tablist" aria-label="詳細の切り替え">
                         <button className={`tab${tab === "head" ? " on" : ""}`} type="button" role="tab" id="head-tab"
                             aria-selected={tab === "head"} aria-controls="head-panel" onClick={() => setTab("head")}>法人/環境情報</button>
                         <button className={`tab${tab === "body" ? " on" : ""}`} type="button" role="tab" id="body-tab"
                             aria-selected={tab === "body"} aria-controls="body-panel" onClick={() => setTab("body")}>カスタマイズ詳細</button>
-                    </div>
+                    </div>}
                     <form noValidate onSubmit={(event) => {
                         event.preventDefault();
                         const invalid = event.currentTarget.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("input:invalid, select:invalid, textarea:invalid");
@@ -372,23 +470,23 @@ export default function Home() {
                         }
                         void saveRecord();
                     }}>
-                        <div id="head-panel" role="tabpanel" aria-labelledby="head-tab" className="panel" hidden={tab !== "head"}>
+                        {(!editing || record.bodyId === null) && <div id="head-panel" role={!editing ? "tabpanel" : undefined}
+                            aria-labelledby={!editing ? "head-tab" : undefined} className="panel" hidden={!editing && tab !== "head"}>
                             <FieldGrid prefix="head" fields={HEADER_FIELDS} values={editing ? draftHeader : record.header}
                                 editing={editing} disabled={saving} masters={metadata?.masters ?? []}
                                 onChange={(field, value) => setDraftHeader((current) => ({ ...current, [field]: value }))} />
-                        </div>
-                        <div id="body-panel" role="tabpanel" aria-labelledby="body-tab" className="panel" hidden={tab !== "body"}>
+                        </div>}
+                        {(!editing || record.bodyId !== null) && <div id="body-panel" role={!editing ? "tabpanel" : undefined}
+                            aria-labelledby={!editing ? "body-tab" : undefined} className="panel" hidden={!editing && tab !== "body"}>
                             {record.body ? <FieldGrid prefix="body" fields={BODY_FIELDS} values={editing ? draftBody : record.body}
                                 editing={editing} disabled={saving} masters={metadata?.masters ?? []}
                                 onChange={(field, value) => setDraftBody((current) => ({ ...current, [field]: value }))} /> :
-                                <p className="sub">この法人にはカスタマイズ明細がありません。法人/環境情報のみ確認・編集できます。</p>}
-                        </div>
+                                <p className="sub">この法人にはカスタマイズ明細がありません。法人/環境情報を確認できます。</p>}
+                        </div>}
                         {saveError && <div className="error" role="alert">{saveError} 入力内容は保持しています。</div>}
                         {editing && <div className="actions">
                             <span className="sub">{dirty ? "未保存の変更があります。" : "変更はありません。"}</span>
-                            <button className="btn secondary" type="button" disabled={saving} onClick={() => {
-                                if (discardAllowed()) setPage("detail");
-                            }}>キャンセル</button>
+                            <button className="btn secondary" type="button" disabled={saving} onClick={backToResults}>キャンセル</button>
                             <button className="btn primary" disabled={saving}>{saving ? "保存中…" : "保存"}</button>
                         </div>}
                     </form>
@@ -424,17 +522,56 @@ export default function Home() {
                         <p className="sub">システムで使用する選択肢を管理します。</p></div></div>
                     {metadata && user.role === "admin" && <MasterMaintenance metadata={metadata} user={user} onBusyChange={setSaving}
                         onOwnProfileChanged={refreshOwnProfile}
-                        onMasters={(masters) => setMetadata({ ...metadata, masters })} />}
+                        onMasters={(masters) => { setMetadata({ ...metadata, masters }); setMetadataRefresh((value) => value + 1); }} />}
                 </>}
             </div>
         </main>
         {picker && metadata && <CorporationPicker metadata={metadata} product={(picker === "edit" ? editConditions : viewConditions).product}
             onClose={() => setPicker(null)} onSelect={(corporation) => {
+                const current = picker === "edit" ? editConditions : viewConditions;
+                const conditions: SearchConditions = { ...current, corporationProduct: corporation.product_kbn,
+                    identifier: corporation.houzin_id, corporationName: corporation.houzin_name,
+                    filters: current.filters.map((filter) =>
+                        SEARCH_FIELDS.find((field) => field.id === filter.field)?.masterByProduct &&
+                        filter.value[3] === ":" && filter.value.slice(0, 3) !== corporation.product_kbn ?
+                            { ...filter, value: "" } : filter) };
                 const update = picker === "edit" ? setEditConditions : setViewConditions;
-                update((current) => ({ ...current, corporationProduct: corporation.product_kbn,
-                    identifier: corporation.houzin_id, corporationName: corporation.houzin_name }));
+                update(conditions);
                 setPicker(null);
+                if (picker === "edit") void runSearch(conditions, "edit");
             }} />}
+        {newCorporation && metadata && <Modal title="法人/環境情報の新規登録" busy={saving} onClose={closeCreation}>
+            <p className="sub">製品区分・法人識別子・法人名は必須です。同じ製品区分＋識別子は重複登録できません。明細は作成しません。</p>
+            <form onSubmit={(event) => { event.preventDefault(); void createHeader(); }}>
+                <fieldset disabled={saving} className="formFieldset">
+                    <div className="field"><label htmlFor="new-product">製品区分</label>
+                        <select id="new-product" data-initial-focus required value={newCorporation.product}
+                            onChange={(event) => setNewCorporation({ ...newCorporation, product: event.target.value,
+                                header: { ...newCorporation.header, start_version_kbn: null, current_version_kbn: null } })}>
+                            <option value="">選択してください</option>
+                            {metadata.masters.filter((row) => row.kbn_type_code === "001" && row.del_flg === "0").map((row) =>
+                                <option key={row.kbn_code} value={row.kbn_code}>{row.kbn_name}</option>)}
+                        </select>
+                    </div>
+                    <div className="field"><label htmlFor="new-identifier">法人識別子</label>
+                        <input id="new-identifier" required maxLength={20} autoComplete="off" value={newCorporation.identifier}
+                            onChange={(event) => setNewCorporation({ ...newCorporation, identifier: event.target.value })} />
+                    </div>
+                    <div className="field"><label htmlFor="new-name">法人名</label>
+                        <input id="new-name" required maxLength={100} value={newCorporation.name}
+                            onChange={(event) => setNewCorporation({ ...newCorporation, name: event.target.value })} />
+                    </div>
+                    <FieldGrid prefix="new-head" fields={Object.fromEntries(Object.entries(HEADER_FIELDS).filter(([key]) =>
+                        !["product_kbn", "houzin_id", "houzin_name", "ins_date", "ins_user", "upd_date", "upd_user"].includes(key)))}
+                        values={{ ...newCorporation.header, product_kbn: newCorporation.product }} editing disabled={saving} masters={metadata.masters}
+                        onChange={(field, value) => setNewCorporation((current) => current && ({ ...current,
+                            header: { ...current.header, [field]: value } }))} />
+                </fieldset>
+                {creationError && <p className="error" role="alert">{creationError} 入力内容は保持しています。</p>}
+                <div className="actions"><button className="btn secondary" type="button" disabled={saving} onClick={closeCreation}>キャンセル</button>
+                    <button className="btn primary" disabled={saving}>{saving ? "登録中…" : "法人情報を登録"}</button></div>
+            </form>
+        </Modal>}
         {notice && <div className="toast" role="status">{notice}</div>}
         {passwordDialog && <Modal title="パスワード変更" busy={saving} onClose={() => setPasswordDialog(false)}>
             <PasswordChangeForm onComplete={passwordChanged} onBusyChange={setSaving} />

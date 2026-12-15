@@ -173,7 +173,7 @@ test("staff login, lockout, permissions, password change and revocation work in 
         assert.equal((await requireSession(editorLogin.token, ["editor"], client)).role, "editor");
         await assert.rejects(() => requireSession(editorLogin.token, ["admin"], client), forbidden);
         await assert.rejects(() => updateRecord(client, {
-            product: "1", identifier: "MR", bodyId: "1", headerVersion: "1", bodyVersion: "1", header: {}, body: {}
+            product: "001", identifier: "MR", bodyId: "1", headerVersion: "1", bodyVersion: "1", header: {}, body: {}
         }, { ...viewer, password_change_required: false }), forbidden);
         const beforeVersion = (await getStaff(editor.tanto_code, client)).version;
         for (let attempt = 1; attempt <= 5; attempt += 1) {

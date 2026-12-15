@@ -3,12 +3,13 @@ import { Pool, type PoolClient } from "pg";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import {
-    BODY_FIELDS, HEADER_FIELDS, InputError, SEARCH_FIELDS,
-    normalizeSearch,
-    type CorporationOption, type FieldDefinition, type FieldValues,
+    BODY_FIELDS, HEADER_FIELDS, InputError, SEARCH_COLUMNS, SEARCH_FIELDS,
+    defaultSearchOperator, masterType, normalizeSearch, parseCorporationInput,
+    parseMasterInput, parseRecordPatch, productCode, searchOperators, validateMasterConfiguration,
+    type CorporationInput, type CorporationOption, type FieldDefinition, type FieldValues,
     type HistoryRow, type MasterInput, type MasterRow, type Metadata,
     type RecordDetail, type RecordKey, type RecordPatch,
-    type SearchConditions, type SearchResult
+    type ProductCode, type SearchConditions, type SearchResult, type SearchRow
 } from "./customizations.ts";
 import { requireRole, type SessionUser } from "./staff.ts";
 
@@ -82,6 +83,7 @@ export async function getMasters(executor: Executor = getDatabasePool()): Promis
     return (await executor.query<MasterRow>(`
         SELECT m.kbn_type_code, m.kbn_type_name, m.kbn_code, m.kbn_name,
             m.disp_order::text, m.del_flg::text, m.xmin::text AS version,
+            m.func_code1, m.func_code2, m.func_code3, m.func_code4, m.func_code5,
             (SELECT to_jsonb(MAX(changed_at)) #>> '{}' FROM public.wg_cust_change_history history
              WHERE history.entity_type = 'master' AND history.master_type_code = m.kbn_type_code
                 AND history.entity_id = m.kbn_code) AS updated_at
@@ -90,31 +92,64 @@ export async function getMasters(executor: Executor = getDatabasePool()): Promis
     `)).rows;
 }
 
-export async function getMetadata(): Promise<Metadata> {
-    const pool = getDatabasePool();
-    const [masters, corporations, counts, choices] = await Promise.all([
-        getMasters(pool),
-        pool.query<CorporationOption>(`
+export async function getMetadata(executor: Executor = getDatabasePool()): Promise<Metadata> {
+    let previous: Promise<unknown> = Promise.resolve();
+    function read<T>(operation: () => Promise<T>): Promise<T> {
+        if (executor instanceof Pool) return operation();
+        const result = previous.then(operation);
+        previous = result;
+        return result;
+    }
+    const headerKeys = Object.entries(HEADER_FIELDS)
+        .filter(([, definition]) => definition.master || definition.masterByProduct).map(([key]) => key);
+    const [masters, corporations, counts, choices, headerChoices] = await Promise.all([
+        read(() => getMasters(executor)),
+        read(() => executor.query<CorporationOption>(`
             SELECT product_kbn, houzin_id, houzin_name, houzin_type_kbn
-            FROM public.wg_houzin_cust_head WHERE del_flg = 0 AND product_kbn IN ('1', '2')
+            FROM public.wg_houzin_cust_head WHERE del_flg = 0 AND product_kbn IN ('001', '002')
             ORDER BY product_kbn, houzin_id
-        `),
-        pool.query<{ header_count: number; body_count: number; latest: string | null }>(`
+        `)),
+        read(() => executor.query<{ header_count: number; body_count: number; latest: string | null }>(`
             SELECT (SELECT COUNT(*)::integer FROM public.wg_houzin_cust_head WHERE del_flg = 0) AS header_count,
                 COUNT(*)::integer AS body_count, MAX(ins_date)::text AS latest
             FROM public.wg_houzin_cust_body WHERE del_flg = 0
-        `),
-        pool.query<{ function_type: string[]; status: string[] }>(`
+        `)),
+        read(() => executor.query<Metadata["importedChoices"]>(`
             SELECT
                 ARRAY(SELECT DISTINCT function_type FROM public.wg_houzin_cust_body
                     WHERE del_flg = 0 AND function_type IS NOT NULL ORDER BY function_type) AS function_type,
+                ARRAY(SELECT DISTINCT gyoumu FROM public.wg_houzin_cust_body
+                    WHERE del_flg = 0 AND gyoumu IS NOT NULL ORDER BY gyoumu) AS gyoumu,
                 ARRAY(SELECT DISTINCT status FROM public.wg_houzin_cust_body
                     WHERE del_flg = 0 AND status IS NOT NULL ORDER BY status) AS status
-        `)
+        `)),
+        read(() => executor.query<FieldValues>(`
+            SELECT ${headerKeys.map((key) => `"${key}"`).join(", ")}
+            FROM public.wg_houzin_cust_head WHERE del_flg = 0
+        `))
     ]);
+    validateMasterConfiguration(masters);
+    const legacyChoices: Metadata["legacyChoices"] = {};
+    function legacy(scope: "head" | "body", field: string, value: string | null, product?: ProductCode) {
+        const definition = (scope === "head" ? HEADER_FIELDS : BODY_FIELDS)[field];
+        const type = masterType(definition, product);
+        if (!value || !type || masters.some((row) => row.kbn_type_code === type && row.kbn_code === value)) return;
+        const list = legacyChoices[`${scope}.${field}`] ??= [];
+        const scopedProduct = definition.masterByProduct ? product : undefined;
+        if (!list.some((entry) => entry.value === value && entry.product === scopedProduct)) {
+            list.push({ value, ...(scopedProduct ? { product: scopedProduct } : {}) });
+        }
+    }
+    for (const row of headerChoices.rows) {
+        const product = productCode(row.product_kbn);
+        for (const key of headerKeys) legacy("head", key, row[key], product);
+    }
+    for (const field of ["function_type", "gyoumu", "status"] as const) {
+        for (const value of choices.rows[0][field]) legacy("body", field, value);
+    }
     return {
         masters, corporations: corporations.rows,
-        importedChoices: choices.rows[0],
+        importedChoices: choices.rows[0], legacyChoices,
         headerCount: counts.rows[0].header_count,
         bodyCount: counts.rows[0].body_count,
         latestRegistration: counts.rows[0].latest
@@ -122,7 +157,7 @@ export async function getMetadata(): Promise<Metadata> {
 }
 
 export function searchWhere(conditions: SearchConditions): { clause: string; values: string[] } {
-    const predicates = ["h.del_flg = 0", "h.product_kbn IN ('1', '2')"];
+    const predicates = ["h.del_flg = 0", "h.product_kbn IN ('001', '002')"];
     const values: string[] = [];
     function equal(column: string, value: string) {
         values.push(value);
@@ -135,45 +170,112 @@ export function searchWhere(conditions: SearchConditions): { clause: string; val
     }
     if (conditions.corporationType) equal("h.houzin_type_kbn", conditions.corporationType);
     for (const filter of conditions.filters) {
-        if (!filter.value.trim()) continue;
         const definition = SEARCH_FIELDS.find((field) => field.id === filter.field);
         if (!definition) throw new InputError("検索項目が不正です。");
         const column = `${definition.scope === "head" ? "h" : "b"}."${definition.key}"`;
-        if (definition.master || ["year", "date", "decimal"].includes(definition.kind ?? "")) {
-            equal(`${column}::text`, filter.value);
+        const operator = filter.operator ?? defaultSearchOperator(definition);
+        if (!searchOperators(definition).includes(operator)) throw new InputError("検索演算子が不正です。");
+        if (filter.values !== undefined) {
+            if (filter.field !== "head.tanto_kyoten_kbn" || operator !== "eq" || filter.value) {
+                throw new InputError("担当拠点の複数選択条件が不正です。");
+            }
+            if (filter.values.length) {
+                const parameters = filter.values.map((value) => { values.push(value); return `$${values.length}`; });
+                predicates.push(`${column}::text IN (${parameters.join(", ")})`);
+            }
+            continue;
+        }
+        if (!filter.value.trim()) continue;
+        let value = filter.value;
+        if (definition.masterByProduct && value[3] === ":") {
+            equal("h.product_kbn", productCode(value.slice(0, 3)));
+            value = value.slice(4);
+        }
+        if (definition.master || definition.masterByProduct) { equal(`${column}::text`, value); continue; }
+        const comparison = operator === "gte" ? ">=" : operator === "lte" ? "<=" : "=";
+        if (definition.kind === "year") {
+            if (operator === "eq") equal(`${column}::text`, value);
+            else {
+                values.push(value);
+                predicates.push(`CASE WHEN ${column} ~ '^[0-9]{4}$' THEN ${column}::integer END ${comparison} $${values.length}::integer`);
+            }
+        } else if (definition.kind === "date" || definition.kind === "decimal") {
+            values.push(value);
+            const type = definition.kind === "date" ? "date" : "numeric";
+            predicates.push(`${definition.kind === "date" ? `${column}::date` : column} ${comparison} $${values.length}::${type}`);
         } else {
-            values.push(normalizeSearch(filter.value));
-            predicates.push(`STRPOS(LOWER(NORMALIZE(COALESCE(${column}::text, ''), NFKC)), $${values.length}) > 0`);
+            values.push(normalizeSearch(value));
+            const normalized = `LOWER(NORMALIZE(COALESCE(${column}::text, ''), NFKC))`;
+            predicates.push(operator === "contains" ? `STRPOS(${normalized}, $${values.length}) > 0` :
+                `${normalized} = $${values.length}`);
         }
     }
     return { clause: predicates.join(" AND "), values };
+}
+
+export function searchOrder(conditions: SearchConditions): string {
+    const fallback = `r.product_kbn, r.houzin_id, r.fiscal_year DESC NULLS LAST,
+        SUBSTRING(r.customize_no FROM '^[0-9]+')::numeric NULLS LAST, r.customize_no, r.body_id::bigint`;
+    if (!conditions.sort) return fallback;
+    if (!SEARCH_COLUMNS.some((column) => column.key === conditions.sort) ||
+        (conditions.direction !== "asc" && conditions.direction !== "desc")) {
+        throw new InputError("並び替え項目または順序が不正です。");
+    }
+    const column = `r."${conditions.sort}"`;
+    const direction = conditions.direction === "asc" ? "ASC" : "DESC";
+    let selected: string;
+    if (conditions.sort === "customize_no") {
+        selected = `SUBSTRING(${column} FROM '^[0-9]+')::numeric ${direction} NULLS LAST, ${column}`;
+    } else if (conditions.sort === "fiscal_year") selected = `${column}::integer`;
+    else {
+        const definition = Object.hasOwn(HEADER_FIELDS, conditions.sort) ?
+            HEADER_FIELDS[conditions.sort] : BODY_FIELDS[conditions.sort];
+        const displayed = definition.master ?
+            `COALESCE((SELECT k.kbn_name FROM public.m_kbn k WHERE k.kbn_type_code = '${definition.master}'
+                AND k.kbn_code = ${column}), ${column})` : column;
+        selected = `LOWER(NORMALIZE(${displayed}::text, NFKC))`;
+    }
+    return `${selected} ${direction} NULLS LAST, ${fallback}`;
+}
+
+function searchQuery(conditions: SearchConditions) {
+    const { clause, values } = searchWhere(conditions);
+    return {
+        values,
+        query: `SELECT h.product_kbn, h.houzin_id, h.houzin_name, h.houzin_type_kbn,
+            b.body_id::text, b.fiscal_year, b.customize_no, b.project_code, b.gyoumu,
+            b.function_content, b.program_name, b.function_type, b.status
+            FROM public.wg_houzin_cust_head h
+            LEFT JOIN public.wg_houzin_cust_body b ON b.product_kbn = h.product_kbn
+                AND b.houzin_id = h.houzin_id AND b.del_flg = 0
+            WHERE ${clause}`
+    };
 }
 
 export async function searchRecords(
     conditions: SearchConditions, page: number, pageSize: number,
     executor: Executor = getDatabasePool()
 ): Promise<SearchResult> {
-    const { clause, values } = searchWhere(conditions);
+    const { query, values } = searchQuery(conditions);
     const result = await executor.query<Pick<SearchResult, "rows" | "total">>(`
         WITH matching AS MATERIALIZED (
-            SELECT h.product_kbn, h.houzin_id, h.houzin_name, h.houzin_type_kbn,
-                b.body_id::text, b.fiscal_year, b.customize_no, b.project_code, b.gyoumu,
-                b.function_content, b.program_name, b.function_type, b.status
-            FROM public.wg_houzin_cust_head h
-            LEFT JOIN public.wg_houzin_cust_body b ON b.product_kbn = h.product_kbn
-                AND b.houzin_id = h.houzin_id AND b.del_flg = 0
-            WHERE ${clause}
+            ${query}
         ), selected AS (
-            SELECT * FROM matching
-            ORDER BY product_kbn, houzin_id, fiscal_year DESC NULLS LAST,
-                SUBSTRING(customize_no FROM '^[0-9]{1,9}')::integer NULLS LAST,
-                customize_no, body_id::bigint
+            SELECT r.*, ROW_NUMBER() OVER (ORDER BY ${searchOrder(conditions)}) AS position FROM matching r
+            ORDER BY position
             LIMIT $${values.length + 1} OFFSET $${values.length + 2}
         )
         SELECT (SELECT COUNT(*)::integer FROM matching) AS total,
-            COALESCE((SELECT jsonb_agg(to_jsonb(selected)) FROM selected), '[]'::jsonb) AS rows
+            COALESCE((SELECT jsonb_agg(to_jsonb(selected) - 'position' ORDER BY position) FROM selected), '[]'::jsonb) AS rows
     `, [...values, pageSize, (page - 1) * pageSize]);
     return { ...result.rows[0], page, pageSize };
+}
+
+export async function exportRecords(conditions: SearchConditions, executor: Executor = getDatabasePool()): Promise<SearchRow[]> {
+    const { query, values } = searchQuery(conditions);
+    return (await executor.query<SearchRow>(`
+        SELECT r.* FROM (${query}) r ORDER BY ${searchOrder(conditions)}
+    `, values)).rows;
 }
 
 export async function getRecord(
@@ -221,21 +323,55 @@ function changedValues(values: FieldValues, current: FieldValues, fields: Readon
     }));
 }
 
-async function validateMasters(client: PoolClient, values: FieldValues, fields: Readonly<Record<string, FieldDefinition>>) {
+async function validateMasters(client: PoolClient, values: FieldValues, fields: Readonly<Record<string, FieldDefinition>>, product: ProductCode) {
     for (const [field, value] of Object.entries(values)) {
         const definition = fields[field];
-        if (!definition.master || value === null) continue;
+        const type = masterType(definition, product);
+        if (!type || value === null) continue;
         const result = await client.query(`
             SELECT 1 FROM public.m_kbn WHERE kbn_type_code = $1 AND kbn_code = $2 AND del_flg = 0 FOR SHARE
-        `, [definition.master, value]);
+        `, [type, value]);
         if (result.rowCount !== 1) {
             throw new InputError(`${definition.label}の選択肢が無効または未登録です。再取得してください。`, 409);
         }
     }
 }
 
+async function editingMasters(client: PoolClient): Promise<MasterRow[]> {
+    await client.query("SELECT kbn_code FROM public.m_kbn WHERE kbn_type_code = '019' ORDER BY kbn_code FOR SHARE");
+    const masters = await getMasters(client);
+    validateMasterConfiguration(masters);
+    return masters;
+}
+
+export async function createCorporation(client: PoolClient, input: CorporationInput, actor: SessionUser): Promise<RecordDetail> {
+    requireRole(actor, ["admin", "editor"]);
+    input = parseCorporationInput(input, await editingMasters(client));
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))",
+        [`CustomizeManager:corporation:${input.product}:${input.identifier}`]);
+    const existing = await client.query(`
+        SELECT del_flg FROM public.wg_houzin_cust_head WHERE product_kbn = $1 AND houzin_id = $2 FOR UPDATE
+    `, [input.product, input.identifier]);
+    if (existing.rowCount) throw new InputError("同じ製品区分・法人識別子のデータが存在します。削除済みを含め、上書き登録はできません。", 409);
+    const values: FieldValues = {
+        product_kbn: input.product, houzin_id: input.identifier, houzin_name: input.name, ...input.header
+    };
+    await validateMasters(client, values, HEADER_FIELDS, input.product);
+    const entries = Object.entries(values);
+    await client.query(`
+        INSERT INTO public.wg_houzin_cust_head (${entries.map(([field]) => `"${field}"`).join(", ")}, ins_user)
+        VALUES (${entries.map((_, index) => `$${index + 1}`).join(", ")}, $${entries.length + 1})
+    `, [...entries.map(([, value]) => value), actor.tanto_code]);
+    for (const [field, value] of entries) {
+        if (value !== null) await writeHistory(client, { type: "head", id: input.identifier,
+            product: input.product, identifier: input.identifier }, field, HEADER_FIELDS[field].label, null, value, actor.tanto_code);
+    }
+    return getRecord({ product: input.product, identifier: input.identifier, bodyId: null }, client);
+}
+
 export async function updateRecord(client: PoolClient, patch: RecordPatch, actor: SessionUser): Promise<{ record: RecordDetail; changes: number }> {
     requireRole(actor, ["admin", "editor"]);
+    patch = parseRecordPatch(patch, await editingMasters(client));
     const locked = await client.query(`
         SELECT 1 FROM public.wg_houzin_cust_head
         WHERE product_kbn = $1 AND houzin_id = $2 AND del_flg = 0 FOR UPDATE
@@ -248,13 +384,14 @@ export async function updateRecord(client: PoolClient, patch: RecordPatch, actor
         `, [patch.product, patch.identifier, patch.bodyId]);
     }
     const current = await getRecord(patch, client);
-    if (current.headerVersion !== patch.headerVersion || current.bodyVersion !== patch.bodyVersion) {
+    if ((Object.keys(patch.header).length && current.headerVersion !== patch.headerVersion) ||
+        (Object.keys(patch.body).length && current.bodyVersion !== patch.bodyVersion)) {
         throw new InputError("ほかの操作で更新されています。入力内容を控えてから、詳細を再取得してください。", 409);
     }
     const header = changedValues(patch.header, current.header, HEADER_FIELDS);
     const body = changedValues(patch.body, current.body ?? {}, BODY_FIELDS);
-    await validateMasters(client, header, HEADER_FIELDS);
-    await validateMasters(client, body, BODY_FIELDS);
+    await validateMasters(client, header, HEADER_FIELDS, patch.product);
+    await validateMasters(client, body, BODY_FIELDS, patch.product);
     for (const [scope, values, fields, previous] of [
         ["head", header, HEADER_FIELDS, current.header],
         ["body", body, BODY_FIELDS, current.body ?? {}]
@@ -300,12 +437,22 @@ export async function getHistory(key: RecordKey, executor: Executor = getDatabas
 
 async function masterIsUsed(client: PoolClient, type: string, code: string): Promise<boolean> {
     for (const [scope, definitions] of [["head", HEADER_FIELDS], ["body", BODY_FIELDS]] as const) {
-        const fields = Object.entries(definitions).filter(([, definition]) => definition.master === type).map(([field]) => field);
-        if (!fields.length) continue;
+        const values = [code];
+        const conditions: string[] = [];
+        for (const [field, definition] of Object.entries(definitions)) {
+            if (definition.master === type) conditions.push(`"${field}" = $1`);
+            for (const [product, master] of Object.entries(definition.masterByProduct ?? {})) {
+                if (master === type) {
+                    values.push(product);
+                    conditions.push(`("${field}" = $1 AND product_kbn = $${values.length})`);
+                }
+            }
+        }
+        if (!conditions.length) continue;
         const result = await client.query(`
             SELECT 1 FROM public.wg_houzin_cust_${scope}
-            WHERE del_flg = 0 AND (${fields.map((field) => `"${field}" = $1`).join(" OR ")}) LIMIT 1
-        `, [code]);
+            WHERE del_flg = 0 AND (${conditions.join(" OR ")}) LIMIT 1
+        `, values);
         if (result.rowCount) return true;
     }
     return false;
@@ -313,6 +460,7 @@ async function masterIsUsed(client: PoolClient, type: string, code: string): Pro
 
 export async function saveMaster(client: PoolClient, input: MasterInput, creating: boolean, actor: SessionUser): Promise<MasterRow[]> {
     requireRole(actor, ["admin"]);
+    input = parseMasterInput(input, creating);
     await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))", [`CustomizeManager:master:${input.typeCode}`]);
     const type = await client.query<{ kbn_type_name: string }>(
         "SELECT DISTINCT kbn_type_name FROM public.m_kbn WHERE kbn_type_code = $1", [input.typeCode]
@@ -320,41 +468,50 @@ export async function saveMaster(client: PoolClient, input: MasterInput, creatin
     if (type.rows.length !== 1) throw new InputError("区分種別が未登録、または名称が不統一です。", 409);
     const found = await client.query<MasterRow>(`
         SELECT kbn_type_code, kbn_type_name, kbn_code, kbn_name, disp_order::text, del_flg::text,
+            func_code1, func_code2, func_code3, func_code4, func_code5,
             xmin::text AS version FROM public.m_kbn WHERE kbn_type_code = $1 AND kbn_code = $2 FOR UPDATE
     `, [input.typeCode, input.code]);
     const previous = found.rows[0];
     if (creating ? Boolean(previous) : !previous) throw new InputError(creating ? "同じコードがすでに登録されています。" : "マスタが見つかりません。", 409);
     if (!creating && previous.version !== input.version) throw new InputError("マスタが更新されています。再取得してください。", 409);
-    const duplicate = await client.query(`
-        SELECT 1 FROM public.m_kbn WHERE kbn_type_code = $1 AND kbn_code <> $2
-            AND LOWER(NORMALIZE(BTRIM(kbn_name), NFKC)) = $3 LIMIT 1
-    `, [input.typeCode, input.code, normalizeSearch(input.name)]);
-    if (duplicate.rowCount) throw new InputError("同じ名称の選択肢がすでにあります。既存のコードを使用してください。", 409);
+    // Editing entries can share labels across header and detail scopes.
+    if (input.typeCode !== "019") {
+        const duplicate = await client.query(`
+            SELECT 1 FROM public.m_kbn WHERE kbn_type_code = $1 AND kbn_code <> $2
+                AND LOWER(NORMALIZE(BTRIM(kbn_name), NFKC)) = $3 LIMIT 1
+        `, [input.typeCode, input.code, normalizeSearch(input.name)]);
+        if (duplicate.rowCount) throw new InputError("同じ名称の選択肢がすでにあります。既存のコードを使用してください。", 409);
+    }
     if (input.state === "1" && await masterIsUsed(client, input.typeCode, input.code)) {
         throw new InputError("使用中のコードは無効にできません。参照しているデータを先に確認してください。", 409);
     }
     const values: FieldValues = {
         kbn_name: input.name,
         disp_order: input.displayOrder === null ? null : String(Number(input.displayOrder)),
-        del_flg: input.state
+        del_flg: input.state,
+        func_code1: input.functionCodes[0], func_code2: input.functionCodes[1],
+        func_code3: input.functionCodes[2], func_code4: input.functionCodes[3], func_code5: input.functionCodes[4]
     };
-    const labels: Record<string, string> = { kbn_name: "名称", disp_order: "表示順", del_flg: "状態" };
-    if (!creating && previous && previous.kbn_name === values.kbn_name &&
-        previous.disp_order === values.disp_order && previous.del_flg === values.del_flg) {
+    const fields = ["kbn_name", "disp_order", "del_flg", "func_code1", "func_code2", "func_code3", "func_code4", "func_code5"] as const;
+    const labels: Record<string, string> = { kbn_name: "名称", disp_order: "表示順", del_flg: "状態",
+        func_code1: "機能コード1", func_code2: "機能コード2", func_code3: "機能コード3", func_code4: "機能コード4", func_code5: "機能コード5" };
+    if (!creating && previous && fields.every((field) => previous[field] === values[field])) {
         return getMasters(client);
     }
     if (creating) {
         await client.query(`
-            INSERT INTO public.m_kbn (kbn_type_code, kbn_type_name, kbn_code, kbn_name, disp_order, del_flg)
-            VALUES ($1,$2,$3,$4,$5,$6)
-        `, [input.typeCode, type.rows[0].kbn_type_name, input.code, values.kbn_name, values.disp_order, values.del_flg]);
+            INSERT INTO public.m_kbn (kbn_type_code, kbn_type_name, kbn_code, kbn_name, disp_order, del_flg,
+                func_code1, func_code2, func_code3, func_code4, func_code5)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+        `, [input.typeCode, type.rows[0].kbn_type_name, input.code, ...fields.map((field) => values[field])]);
     } else {
         await client.query(`
-            UPDATE public.m_kbn SET kbn_name = $3, disp_order = $4, del_flg = $5
+            UPDATE public.m_kbn SET kbn_name = $3, disp_order = $4, del_flg = $5,
+                func_code1 = $6, func_code2 = $7, func_code3 = $8, func_code4 = $9, func_code5 = $10
             WHERE kbn_type_code = $1 AND kbn_code = $2
-        `, [input.typeCode, input.code, values.kbn_name, values.disp_order, values.del_flg]);
+        `, [input.typeCode, input.code, ...fields.map((field) => values[field])]);
     }
-    for (const field of ["kbn_name", "disp_order", "del_flg"] as const) {
+    for (const field of fields) {
         const old = previous?.[field] ?? null;
         if (old !== values[field]) {
             await writeHistory(client, { type: "master", id: input.code, masterType: input.typeCode },

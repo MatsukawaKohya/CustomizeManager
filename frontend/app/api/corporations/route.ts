@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
-import { parseRecordPatch, parseSearch, recordKey } from "../../lib/customizations";
-import { getRecord, inTransaction, searchRecords, updateRecord } from "../../lib/customizations-db.server";
+import { parseCorporationInput, parseRecordPatch, parseSearch, recordKey,
+    validateMasterConfiguration } from "../../lib/customizations";
+import { createCorporation, getMasters, getRecord, inTransaction, searchRecords, updateRecord } from "../../lib/customizations-db.server";
 import { apiFailure, json, mutationInput, requireApiUser } from "../../lib/api.server";
 
 export async function GET(request: NextRequest) {
@@ -18,14 +19,28 @@ export async function GET(request: NextRequest) {
 export async function PATCH(request: NextRequest) {
     try {
         await requireApiUser(request, ["admin", "editor"]);
-        const patch = parseRecordPatch(await mutationInput(request));
+        const input = await mutationInput(request);
         return json(await inTransaction(async (client) => {
             const actor = await requireApiUser(request, ["admin", "editor"], client, true);
-            return updateRecord(client, patch, actor);
+            const masters = await getMasters(client);
+            validateMasterConfiguration(masters);
+            return updateRecord(client, parseRecordPatch(input, masters), actor);
         }));
     } catch (error: unknown) { return apiFailure(error); }
 }
 
-export function POST() { return json({ error: "取込で管理するデータの新規登録は画面から行えません。" }, 405); }
-export function PUT() { return json({ error: "更新はFSE項目のみを指定してPATCHで行ってください。" }, 405); }
+export async function POST(request: NextRequest) {
+    try {
+        await requireApiUser(request, ["admin", "editor"]);
+        const input = await mutationInput(request);
+        const record = await inTransaction(async (client) => {
+            const actor = await requireApiUser(request, ["admin", "editor"], client, true);
+            const masters = await getMasters(client);
+            validateMasterConfiguration(masters);
+            return createCorporation(client, parseCorporationInput(input, masters), actor);
+        });
+        return json({ record }, 201);
+    } catch (error: unknown) { return apiFailure(error); }
+}
+export function PUT() { return json({ error: "更新は編集可能な項目のみを指定してPATCHで行ってください。" }, 405); }
 export function DELETE() { return json({ error: "画面からの削除は許可されていません。" }, 405); }

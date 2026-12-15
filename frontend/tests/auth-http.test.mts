@@ -54,7 +54,7 @@ test("HTTP authentication protects every data API and enforces cookies, password
         const anonymousSession = await call<AuthResponse>("/api/auth/session");
         assert.equal(anonymousSession.status, 200);
         assert.equal(anonymousSession.data.user, null);
-        for (const path of ["/api/metadata", "/api/corporations", "/api/history?product=1&identifier=MR&bodyId=1", "/api/masters", "/api/staff"]) {
+        for (const path of ["/api/metadata", "/api/corporations", "/api/history?product=001&identifier=MR&bodyId=1", "/api/masters", "/api/staff"]) {
             assert.equal((await call(path)).status, 401);
         }
         const microsoft = await call<AuthResponse>("/api/auth/microsoft");
@@ -81,7 +81,7 @@ test("HTTP authentication protects every data API and enforces cookies, password
         assert.equal((await call("/api/metadata", "GET", undefined, adminCookie)).status, 200);
         const detail = await call<{ record: {
             product: string; identifier: string; bodyId: string; headerVersion: string; bodyVersion: string;
-        } }>("/api/corporations?detail=1&product=1&identifier=MR&bodyId=1", "GET", undefined, adminCookie);
+        } }>("/api/corporations?detail=1&product=001&identifier=MR&bodyId=1", "GET", undefined, adminCookie);
         assert.equal(detail.status, 200);
         const record = detail.data.record;
         const patch = {

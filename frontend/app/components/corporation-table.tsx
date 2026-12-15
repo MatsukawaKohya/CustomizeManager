@@ -1,7 +1,9 @@
-import { displayValue, type MasterRow, type SearchResult, type SearchRow } from "../lib/customizations";
+import { SEARCH_COLUMNS, searchDisplayValue, type MasterRow, type SearchColumnKey,
+    type SearchConditions, type SearchResult, type SearchRow } from "../lib/customizations";
 
-export function CorporationTable({ result, mode, busy, failed, masters, onOpen, onPage }: {
+export function CorporationTable({ result, mode, busy, failed, masters, sort, direction, onSort, onOpen, onPage }: {
     result: SearchResult | null; mode: "edit" | "view"; busy: boolean; failed: boolean; masters: MasterRow[];
+    sort: SearchConditions["sort"]; direction: SearchConditions["direction"]; onSort: (column: SearchColumnKey) => void;
     onOpen: (row: SearchRow) => void; onPage: (page: number) => void;
 }) {
     const total = result?.total ?? 0;
@@ -11,19 +13,22 @@ export function CorporationTable({ result, mode, busy, failed, masters, onOpen, 
         <div className="panel" aria-busy={busy}>
             <div className="tableWrap"><table>
                 <caption className="sr-only">カスタマイズ検索結果</caption>
-                <thead><tr>{["操作", "製品区分", "法人識別子", "法人名", "法人区分", "会計年度", "一覧項番",
-                    "プロジェクトコード", "業務", "機能内容", "プログラム", "機能種別", "ステータス"].map((label) =>
-                    <th key={label} scope="col">{label}</th>)}</tr></thead>
+                <thead><tr><th scope="col">操作</th>{SEARCH_COLUMNS.map((column) =>
+                    <th key={column.key} scope="col" aria-sort={sort !== column.key ? "none" :
+                        direction === "asc" ? "ascending" : "descending"}>
+                        <button className="sortButton" type="button" disabled={busy} onClick={() => onSort(column.key)}>
+                            {column.label} <span aria-hidden="true">{sort === column.key ? direction === "asc" ? "▲" : "▼" : "↕"}</span>
+                        </button>
+                    </th>)}</tr></thead>
                 <tbody>{result?.rows.map((row) => <tr key={`${row.product_kbn}:${row.houzin_id}:${row.body_id ?? "head"}`}>
                     <td><button type="button" className="link" disabled={busy} onClick={() => onOpen(row)}>
-                        {mode === "edit" ? "編集" : "照会"}</button></td>
-                    <td>{displayValue(row.product_kbn, { label: "", master: "0002" }, masters)}</td>
-                    <td>{row.houzin_id}</td><td>{row.houzin_name}</td>
-                    <td>{displayValue(row.houzin_type_kbn, { label: "", master: "0001" }, masters)}</td>
-                    <td>{row.fiscal_year || "－"}</td><td>{row.customize_no || "－"}</td>
-                    <td>{row.project_code || "－"}</td><td>{text(row.gyoumu)}</td>
-                    <td>{row.body_id ? text(row.function_content) : <span className="badge neutral">環境情報のみ</span>}</td>
-                    <td>{text(row.program_name)}</td><td>{row.function_type || "－"}</td><td>{row.status || "－"}</td>
+                        {mode === "edit" ? row.body_id ? "明細を編集" : "法人情報を編集" : "照会"}</button></td>
+                    {SEARCH_COLUMNS.map(({ key }) => {
+                        const value = searchDisplayValue(row, key, masters);
+                        return <td key={key}>{key === "function_content" && !row.body_id ?
+                            <span className="badge neutral">環境情報のみ</span> :
+                            ["gyoumu", "function_content", "program_name"].includes(key) ? text(value) : value}</td>;
+                    })}
                 </tr>)}
                 {!result?.rows.length && <tr><td colSpan={13}>{busy ? "Cus一覧DBから検索中です…" :
                     failed ? "検索結果を取得できませんでした。上のメッセージを確認して再取得してください。" : "条件に一致するデータがありません。"}</td></tr>}
