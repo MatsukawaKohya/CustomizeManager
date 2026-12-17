@@ -8,6 +8,7 @@ import { FieldGrid } from "./components/customization-form";
 import { MasterMaintenance } from "./components/master-maintenance";
 import { LoginForm } from "./components/login-form";
 import { PasswordChangeForm } from "./components/password-change-form";
+import { ThemeToggle } from "./components/theme-control";
 import { AUTH_PROVIDER_NAMES, canEdit, ROLE_NAMES, type SessionUser } from "./lib/staff";
 import {
     BODY_FIELDS, fieldEditable, HEADER_FIELDS, INITIAL_SEARCH, SEARCH_FIELDS,
@@ -344,6 +345,7 @@ export default function Home() {
     if (user.password_change_required) return <section className="login">
             <div className="hero"><h1>GrowOne財務会計<br />カスタマイズ照会システム</h1></div>
             <div className="loginSide"><div className="card loginCard">
+                <ThemeToggle />
                 <h2>初期パスワード変更</h2>
                 <p className="note">{user.tanto_name}さん、初期パスワードを変更してから利用してください。</p>
                 <PasswordChangeForm onComplete={passwordChanged} onBusyChange={setSaving} />
@@ -365,6 +367,7 @@ export default function Home() {
         </aside>
         <main id="main-content">
             <header className="top"><span>{TITLES[page]}</span><div className="authUser sub">
+                <ThemeToggle />
                 <span className="authUserName" title={`${user.tanto_name} (${user.tanto_code})`}>{user.tanto_name} ({user.tanto_code})</span>
                 <span className="badge neutral">{ROLE_NAMES[user.role]}</span>
                 <span className="badge neutral">{AUTH_PROVIDER_NAMES[user.auth_provider]}</span>

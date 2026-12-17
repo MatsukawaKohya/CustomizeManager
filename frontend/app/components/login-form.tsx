@@ -1,6 +1,7 @@
 import { useState, useSyncExternalStore } from "react";
 import { requestJson, errorMessage } from "../lib/client-api";
 import type { SessionUser } from "../lib/staff";
+import { ThemeToggle } from "./theme-control";
 
 const SAVED_ID_KEY = "customize-manager-logon-id";
 const SAVED_ID_EVENT = "customize-saved-id-changed";
@@ -57,6 +58,7 @@ export function LoginForm({ checking, message, onAuthenticated }: {
     return <section className="login">
         <div className="hero"><h1>GrowOne財務会計<br />カスタマイズ照会システム</h1></div>
         <div className="loginSide"><form className="card loginCard" onSubmit={(event) => { event.preventDefault(); void login(); }}>
+            <ThemeToggle />
             <h2>ログイン</h2>
             <div className="field"><label htmlFor="login-user">ログオンID</label>
                 <input id="login-user" autoComplete="username" required maxLength={30} value={logonId}
