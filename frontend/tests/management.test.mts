@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { Pool } from "pg";
 import {
     BODY_FIELDS, createSearchCsv, fieldEditable, HEADER_FIELDS, INITIAL_SEARCH, InputError,
-    masterType, normalizeSearch, parseCorporationInput, parseMasterInput, parseRecordPatch, parseSearch, parseSearchInput, validateWriteOrigin,
+    matchingCorporations, masterType, normalizeSearch, parseCorporationInput, parseMasterInput, parseRecordPatch, parseSearch, parseSearchInput,
+    parseVisibleSearchColumns, searchConditionsForMode, searchDisplayValue, searchFields, selectSearchCorporation, validateWriteOrigin,
     type FieldValues, type MasterRow, type ProductCode, type RecordDetail, type SearchRow
 } from "../app/lib/customizations.ts";
 import {
@@ -110,6 +112,40 @@ test("searches bind values, combine conditions with AND and distinguish overlapp
     assert.equal(parseSearch(new URLSearchParams({ filters: JSON.stringify([{ field: "body.fse_man_days", value: "1.5" }]) })).conditions.filters[0].value, "1.50");
 });
 
+test("manually entered corporation IDs retain ambiguous candidates and select a canonical product-qualified corporation", () => {
+    const corporations = [
+        { product_kbn: "001" as const, houzin_id: "ME", houzin_name: "Public corporation", houzin_type_kbn: null },
+        { product_kbn: "002" as const, houzin_id: "ME", houzin_name: "Private corporation", houzin_type_kbn: null },
+        { product_kbn: "001" as const, houzin_id: "MR", houzin_name: "Other corporation", houzin_type_kbn: null }
+    ];
+    assert.deepEqual(matchingCorporations(corporations, "  ｍｅ  "), corporations.slice(0, 2));
+    assert.deepEqual(matchingCorporations(corporations, "m", "002"), [corporations[1]]);
+    assert.deepEqual(matchingCorporations(corporations, "missing"), []);
+    const conditions = selectSearchCorporation({ ...INITIAL_SEARCH, identifier: "me", filters: [
+        { field: "head.current_version_kbn", value: "001:003" }, { field: "body.remarks", value: "retained" }
+    ] }, corporations[1]);
+    assert.equal(conditions.identifier, "ME");
+    assert.equal(conditions.corporationProduct, "002");
+    assert.equal(conditions.corporationName, "Private corporation");
+    assert.deepEqual(conditions.filters.map((filter) => filter.value), ["", "retained"]);
+    assert.equal(parseSearchInput({
+        corporationProduct: conditions.corporationProduct, identifier: conditions.identifier, filters: conditions.filters
+    }).conditions.corporationProduct, "002");
+});
+
+test("edit searches remove header conditions and corporation type without removing inquiry conditions", () => {
+    const conditions = { ...INITIAL_SEARCH, corporationType: "001", filters: [
+        { field: "head.start_nendo", value: "2020", operator: "gte" as const },
+        { field: "body.remarks", value: "details", operator: "contains" as const }
+    ] };
+    assert.deepEqual(searchConditionsForMode(conditions, "edit"), {
+        ...conditions, corporationType: "", filters: [conditions.filters[1]]
+    });
+    assert.deepEqual(searchConditionsForMode(conditions, "view"), conditions);
+    assert.ok(!searchFields("edit").some((field) => field.id === "head.start_nendo"));
+    assert.ok(searchFields("view").some((field) => field.id === "head.start_nendo"));
+});
+
 test("range, exact, multiple-office and product-specific version searches bind typed values and reject incompatible operators", () => {
     const parsed = parseSearch(new URLSearchParams({ filters: JSON.stringify([
         { field: "head.start_nendo", value: "2020", operator: "gte" },
@@ -165,16 +201,40 @@ test("JSON search carries twenty maximum-length conditions without putting them 
     }
 });
 
-test("CSV matches displayed master names, preserves quotes/newlines and neutralizes spreadsheet formulas", () => {
+test("CSV includes all header/detail fields, preserves separate same-named values and neutralizes spreadsheet formulas", () => {
     const row: SearchRow = { product_kbn: "001", houzin_id: "CSV", houzin_name: "CSV corporation",
         houzin_type_kbn: null, body_id: "1", fiscal_year: "2026", customize_no: "67-2", project_code: null,
-        gyoumu: "001", function_content: 'a,"b"\nline', program_name: " =1+1", function_type: null, status: "FSE" };
+        gyoumu: "001", function_content: 'a,"b"\nline', program_name: " =1+1", function_type: null, status: "FSE",
+        header: { product_kbn: "001", houzin_id: "CSV", houzin_name: "CSV corporation", houzin_type_kbn: null,
+            search_memo1: "Header memo", current_version_kbn: "003" },
+        body: { product_kbn: "001", houzin_id: "CSV", houzin_name: "Detail corporation", fiscal_year: "2026",
+            customize_no: "67-2", project_code: null, gyoumu: "001", function_content: 'a,"b"\nline',
+            program_name: " =1+1", function_type: null, status: "FSE", search_memo1: "Detail memo",
+            fse_man_days: "0.00", remarks: "Hidden detail remarks" } };
     const csv = createSearchCsv([row], [masterRow("001", "001", "国公立版"), masterRow("017", "001", "発生源")]);
     assert.equal(csv.charCodeAt(0), 0xfeff);
-    assert.equal(csv.split("\r\n")[0].split(",").length, 12);
+    assert.equal(csv.split("\r\n")[0].split(",").length, 74);
+    assert.ok(csv.includes('"検索用メモ項目1（ヘッダ）（法人/環境情報）"') &&
+        csv.includes('"検索用メモ項目1（ボディ）（明細）"'));
+    assert.ok(csv.includes('"Header memo"') && csv.includes('"Detail memo"') && csv.includes('"Detail corporation"'));
+    assert.ok(csv.includes('"0.00"') && csv.includes('"Hidden detail remarks"'));
     assert.ok(csv.includes('"国公立版"') && csv.includes('"発生源"'));
     assert.ok(csv.includes('"a,""b""\nline"') && csv.includes('"\' =1+1"'));
     assert.ok(csv.includes('"FSE（未対応の既存値）"'));
+    assert.equal(searchDisplayValue(row, "head.current_version_kbn", [masterRow("004", "003", "Public version")]), "Public version");
+    const headerOnly = createSearchCsv([{ ...row, body_id: null, body: null }], []);
+    assert.ok(headerOnly.includes('"Header memo"') && !headerOnly.includes('"Hidden detail remarks"'));
+});
+
+test("column selections validate saved keys, retain additional fields and reject empty or corrupt settings", () => {
+    assert.deepEqual(parseVisibleSearchColumns(["body.remarks", "houzin_name", "body.remarks"]), ["houzin_name", "body.remarks"]);
+    for (const value of [[], null, ["not-a-column"], ["body.remarks", 1]]) {
+        assert.throws(() => parseVisibleSearchColumns(value), InputError);
+    }
+    const conditions = parseSearchInput({ sort: "body.fse_man_days", direction: "desc" }).conditions;
+    assert.match(searchOrder(conditions), /b\."fse_man_days"::numeric DESC NULLS LAST/);
+    assert.match(searchOrder({ ...INITIAL_SEARCH, sort: "head.current_version_kbn" }), /CASE r.product_kbn WHEN '001' THEN '004' ELSE '005' END/);
+    assert.throws(() => parseSearchInput({ sort: "body.remarks; DROP TABLE x" }), InputError);
 });
 
 test("CSV requests do not download JSON failures or success-shaped non-CSV responses", async (context) => {
@@ -198,6 +258,58 @@ test("same-origin checks use actual Host, not NextRequest's normalized loopback 
         assert.throws(() => validateWriteOrigin(origin, "127.0.0.1:3000", "http:", "same-origin"), InputError);
     }
     assert.throws(() => validateWriteOrigin("http://127.0.0.1:3000", "127.0.0.1:3000", "http:", "cross-site"), InputError);
+});
+
+test("read-only searches return full detail data after paging and export every field in the same order", {
+    skip: process.env.CUSTOMIZE_MANAGER_READ_ONLY_TESTS !== "1"
+}, async () => {
+    const pool = new Pool(getDatabasePool().options);
+    const client = await pool.connect();
+    try {
+        await client.query("BEGIN READ ONLY");
+        await client.query("SET LOCAL statement_timeout = '5s'");
+        const key = (await client.query<{ product_kbn: ProductCode; houzin_id: string; fiscal_year: string; customize_no: string }>(`
+            SELECT h.product_kbn, h.houzin_id, b.fiscal_year, b.customize_no
+            FROM public.wg_houzin_cust_head h JOIN public.wg_houzin_cust_body b
+                ON b.product_kbn = h.product_kbn AND b.houzin_id = h.houzin_id
+            WHERE h.del_flg = 0 AND b.del_flg = 0 AND h.product_kbn IN ('001', '002')
+                AND b.fiscal_year ~ '^[0-9]{4}$' AND b.customize_no IS NOT NULL
+            LIMIT 1
+        `)).rows[0];
+        assert.ok(key, "A pre-existing detail is required for this read-only integration test");
+        const conditions = parseSearchInput({
+            corporationProduct: key.product_kbn, identifier: key.houzin_id, filters: [
+                { field: "body.fiscal_year", value: key.fiscal_year, operator: "eq" },
+                { field: "body.customize_no", value: key.customize_no, operator: "eq" }
+            ]
+        }).conditions;
+        const masters = await getMasters(client);
+        for (const sort of ["", "head.current_version_kbn", "head.start_nendo", "body.fse_man_days", "body.shipment_date"] as const) {
+            const sorted = { ...conditions, sort };
+            const page = await searchRecords(sorted, 1, 10, client);
+            assert.ok(page.rows.length > 0 && page.total <= 100, "Read-only export is restricted to a small existing result set");
+            const rows = await exportRecords(sorted, client);
+            assert.equal(rows.length, page.total);
+            assert.deepEqual(rows.slice(0, 10), page.rows);
+            const row = page.rows[0];
+            const record = await getRecord({ product: row.product_kbn, identifier: row.houzin_id, bodyId: row.body_id }, client);
+            assert.deepEqual(row.header, record.header);
+            assert.deepEqual(row.body, record.body);
+            assert.equal(createSearchCsv(rows, masters).split("\r\n")[0].split(",").length, 74);
+        }
+        const ordered = await client.query<{ body_id: string }>(`
+            WITH r(body_id, product_kbn, houzin_id, fiscal_year, customize_no) AS (
+                VALUES ('1', '001', 'TEST', '2026', '1'), ('2', '001', 'TEST', '2026', '2'), ('3', '001', 'TEST', '2026', '3')
+            ), b(body_id, fse_man_days) AS (VALUES ('1', 10.00), ('2', 2.00), ('3', NULL::numeric))
+            SELECT r.body_id FROM r JOIN b ON b.body_id = r.body_id
+            ORDER BY ${searchOrder({ ...INITIAL_SEARCH, sort: "body.fse_man_days" })}
+        `);
+        assert.deepEqual(ordered.rows.map((row) => row.body_id), ["2", "1", "3"]);
+    } finally {
+        await client.query("ROLLBACK");
+        client.release();
+        await pool.end();
+    }
 });
 
 test("real DB updates and history are atomic, preserve imported fields, reject stale writes and roll back completely", {

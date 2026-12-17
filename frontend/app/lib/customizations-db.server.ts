@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import {
     BODY_FIELDS, HEADER_FIELDS, InputError, SEARCH_COLUMNS, SEARCH_FIELDS,
     defaultSearchOperator, masterType, normalizeSearch, parseCorporationInput,
-    parseMasterInput, parseRecordPatch, productCode, searchOperators, validateMasterConfiguration,
+    parseMasterInput, parseRecordPatch, productCode, searchColumn, searchOperators, validateMasterConfiguration,
     type CorporationInput, type CorporationOption, type FieldDefinition, type FieldValues,
     type HistoryRow, type MasterInput, type MasterRow, type Metadata,
     type RecordDetail, type RecordKey, type RecordPatch,
@@ -221,18 +221,24 @@ export function searchOrder(conditions: SearchConditions): string {
         (conditions.direction !== "asc" && conditions.direction !== "desc")) {
         throw new InputError("並び替え項目または順序が不正です。");
     }
-    const column = `r."${conditions.sort}"`;
+    const selectedColumn = searchColumn(conditions.sort);
+    const column = conditions.sort.includes(".") ?
+        `${selectedColumn.scope === "head" ? "h" : "b"}."${selectedColumn.field}"` : `r."${conditions.sort}"`;
+    const definition = (selectedColumn.scope === "head" ? HEADER_FIELDS : BODY_FIELDS)[selectedColumn.field];
     const direction = conditions.direction === "asc" ? "ASC" : "DESC";
     let selected: string;
-    if (conditions.sort === "customize_no") {
+    if (selectedColumn.field === "customize_no") {
         selected = `SUBSTRING(${column} FROM '^[0-9]+')::numeric ${direction} NULLS LAST, ${column}`;
     } else if (conditions.sort === "fiscal_year") selected = `${column}::integer`;
+    else if (definition.kind === "year") selected = `CASE WHEN ${column} ~ '^[0-9]{4}$' THEN ${column}::integer END`;
+    else if (definition.kind === "decimal") selected = `${column}::numeric`;
+    else if (definition.kind === "date" || definition.kind === "datetime") selected = column;
     else {
-        const definition = Object.hasOwn(HEADER_FIELDS, conditions.sort) ?
-            HEADER_FIELDS[conditions.sort] : BODY_FIELDS[conditions.sort];
-        const displayed = definition.master ?
-            `COALESCE((SELECT k.kbn_name FROM public.m_kbn k WHERE k.kbn_type_code = '${definition.master}'
-                AND k.kbn_code = ${column}), ${column})` : column;
+        const master = definition.master ? `'${definition.master}'` : definition.masterByProduct ?
+            `CASE r.product_kbn WHEN '001' THEN '${definition.masterByProduct["001"]}' ELSE '${definition.masterByProduct["002"]}' END` : null;
+        const displayed = master ?
+            `COALESCE((SELECT k.kbn_name FROM public.m_kbn k WHERE k.kbn_type_code = ${master}
+                AND k.kbn_code = ${column}::text), ${column}::text)` : column;
         selected = `LOWER(NORMALIZE(${displayed}::text, NFKC))`;
     }
     return `${selected} ${direction} NULLS LAST, ${fallback}`;
@@ -252,6 +258,16 @@ function searchQuery(conditions: SearchConditions) {
     };
 }
 
+function textRow(alias: "h" | "b") {
+    return `(SELECT jsonb_object_agg(e.key, e.value) FROM jsonb_each_text(to_jsonb(${alias})) e)`;
+}
+
+const SEARCH_RECORD_JOINS = `
+    JOIN public.wg_houzin_cust_head h ON h.product_kbn = r.product_kbn AND h.houzin_id = r.houzin_id
+    LEFT JOIN public.wg_houzin_cust_body b ON b.product_kbn = r.product_kbn
+        AND b.houzin_id = r.houzin_id AND b.body_id = r.body_id::bigint AND b.del_flg = 0
+`;
+
 export async function searchRecords(
     conditions: SearchConditions, page: number, pageSize: number,
     executor: Executor = getDatabasePool()
@@ -261,12 +277,16 @@ export async function searchRecords(
         WITH matching AS MATERIALIZED (
             ${query}
         ), selected AS (
-            SELECT r.*, ROW_NUMBER() OVER (ORDER BY ${searchOrder(conditions)}) AS position FROM matching r
+            SELECT r.*, ROW_NUMBER() OVER (ORDER BY ${searchOrder(conditions)}) AS position
+            FROM matching r ${conditions.sort.includes(".") ? SEARCH_RECORD_JOINS : ""}
             ORDER BY position
             LIMIT $${values.length + 1} OFFSET $${values.length + 2}
+        ), details AS (
+            SELECT r.*, ${textRow("h")} AS header, ${textRow("b")} AS body
+            FROM selected r ${SEARCH_RECORD_JOINS}
         )
         SELECT (SELECT COUNT(*)::integer FROM matching) AS total,
-            COALESCE((SELECT jsonb_agg(to_jsonb(selected) - 'position' ORDER BY position) FROM selected), '[]'::jsonb) AS rows
+            COALESCE((SELECT jsonb_agg(to_jsonb(details) - 'position' ORDER BY position) FROM details), '[]'::jsonb) AS rows
     `, [...values, pageSize, (page - 1) * pageSize]);
     return { ...result.rows[0], page, pageSize };
 }
@@ -274,7 +294,8 @@ export async function searchRecords(
 export async function exportRecords(conditions: SearchConditions, executor: Executor = getDatabasePool()): Promise<SearchRow[]> {
     const { query, values } = searchQuery(conditions);
     return (await executor.query<SearchRow>(`
-        SELECT r.* FROM (${query}) r ORDER BY ${searchOrder(conditions)}
+        SELECT r.*, ${textRow("h")} AS header, ${textRow("b")} AS body
+        FROM (${query}) r ${SEARCH_RECORD_JOINS} ORDER BY ${searchOrder(conditions)}
     `, values)).rows;
 }
 
@@ -286,8 +307,8 @@ export async function getRecord(
         header_version: string; body_version: string | null;
     }>(`
         SELECT
-            (SELECT jsonb_object_agg(e.key, e.value) FROM jsonb_each_text(to_jsonb(h)) e) AS header,
-            (SELECT jsonb_object_agg(e.key, e.value) FROM jsonb_each_text(to_jsonb(b)) e) AS body,
+            ${textRow("h")} AS header,
+            ${textRow("b")} AS body,
             h.xmin::text AS header_version, b.xmin::text AS body_version
         FROM public.wg_houzin_cust_head h
         LEFT JOIN public.wg_houzin_cust_body b ON b.product_kbn = h.product_kbn

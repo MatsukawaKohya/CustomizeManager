@@ -1,4 +1,4 @@
-import { defaultSearchOperator, INITIAL_SEARCH, masterType, PRODUCT_CODES, SEARCH_FIELDS, searchOperators,
+import { defaultSearchOperator, INITIAL_SEARCH, masterType, PRODUCT_CODES, SEARCH_FIELDS, searchFields, searchOperators,
     type FieldDefinition, type Metadata, type SearchConditions, type SearchFilter, type SearchOperator } from "../lib/customizations";
 
 export function SearchPanel({ prefix, conditions, metadata, disabled, onChange, onSelect, onSearch }: {
@@ -9,6 +9,7 @@ export function SearchPanel({ prefix, conditions, metadata, disabled, onChange, 
         onChange({ ...conditions, filters: conditions.filters.map((filter, i) => i === index ? { ...filter, ...patch } : filter) });
     }
     const options = (type: string) => metadata?.masters.filter((master) => master.kbn_type_code === type) ?? [];
+    const availableFields = searchFields(prefix === "edit" ? "edit" : "view");
     const product = conditions.product || conditions.corporationProduct;
     const operatorNames: Record<SearchOperator, string> = { eq: "完全一致", contains: "部分一致", gte: "以上", lte: "以下" };
     function choices(definition: FieldDefinition, field: string) {
@@ -33,8 +34,8 @@ export function SearchPanel({ prefix, conditions, metadata, disabled, onChange, 
         <form className="panel" role="search" aria-label={prefix === "edit" ? "編集対象検索" : "カスタマイズ照会検索"}
             onSubmit={(event) => { event.preventDefault(); if (!disabled) onSearch(); }}>
             <h3>検索条件</h3>
-            {prefix === "edit" && <p className="note">まず法人を選択してください。選択した法人の情報と明細一覧を表示し、それぞれ別の画面で編集します。</p>}
-            <div className="filters">
+            {prefix === "edit" && <p className="note">法人識別子を入力して検索するか、候補から法人を選択してください。候補が複数ある場合は選択画面を表示します。</p>}
+            <div className={`filters${prefix === "edit" ? " editFilters" : ""}`}>
                 <div><label htmlFor={`${prefix}-product`}>製品区分</label>
                     <select id={`${prefix}-product`} value={conditions.product} onChange={(event) => onChange({
                         ...conditions, product: event.target.value, filters: conditions.filters.map((filter) =>
@@ -50,15 +51,17 @@ export function SearchPanel({ prefix, conditions, metadata, disabled, onChange, 
                 <div>
                     <button className="idLink" type="button" disabled={!metadata} onClick={onSelect}>法人識別子 🔍</button>
                     <div className="idWrap">
-                        <input aria-label="選択した法人識別子" readOnly value={conditions.identifier}
-                            placeholder="マスタから選択" />
+                        <input aria-label="法人識別子" maxLength={20} value={conditions.identifier}
+                            placeholder="識別子を入力（部分一致）" onChange={(event) => onChange({
+                                ...conditions, identifier: event.target.value, corporationProduct: "", corporationName: ""
+                            })} />
                         <button className="btn secondary" type="button" disabled={!metadata} onClick={onSelect}>選択</button>
                     </div>
                 </div>
                 <div><label htmlFor={`${prefix}-name`}>法人名</label>
                     <input id={`${prefix}-name`} className="disabled" disabled value={conditions.corporationName} />
                 </div>
-                <div><label htmlFor={`${prefix}-type`}>法人区分</label>
+                {prefix !== "edit" && <div><label htmlFor={`${prefix}-type`}>法人区分</label>
                     <select id={`${prefix}-type`} value={conditions.corporationType}
                         onChange={(event) => onChange({ ...conditions, corporationType: event.target.value })}>
                         <option value="">すべて</option>
@@ -66,21 +69,21 @@ export function SearchPanel({ prefix, conditions, metadata, disabled, onChange, 
                             {row.kbn_name}{row.del_flg === "1" ? "（無効）" : ""}
                         </option>)}
                     </select>
-                </div>
+                </div>}
             </div>
             <div className="filterRows">
                 {conditions.filters.map((filter, index) => {
-                    const definition = SEARCH_FIELDS.find((field) => field.id === filter.field);
+                    const definition = availableFields.find((field) => field.id === filter.field);
                     const values = definition ? choices(definition, filter.field) : [];
                     return <div className="filterRow" key={index}>
                         <div><label htmlFor={`${prefix}-field-${index}`}>検索項目 {index + 1}</label>
                             <select id={`${prefix}-field-${index}`} value={filter.field}
                                 onChange={(event) => {
-                                    const field = SEARCH_FIELDS.find((entry) => entry.id === event.target.value);
+                                    const field = availableFields.find((entry) => entry.id === event.target.value);
                                     if (field) updateFilter(index, { field: field.id, value: "",
                                         operator: defaultSearchOperator(field), values: field.id === "head.tanto_kyoten_kbn" ? [] : undefined });
                                 }}>
-                                {SEARCH_FIELDS.map((field) => <option key={field.id} value={field.id}>{field.label}</option>)}
+                                {availableFields.map((field) => <option key={field.id} value={field.id}>{field.label}</option>)}
                             </select>
                         </div>
                         <div><label htmlFor={`${prefix}-operator-${index}`}>比較方法 {index + 1}</label>

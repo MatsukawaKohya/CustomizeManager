@@ -152,6 +152,7 @@ p { margin: 12px 0; }
 .sync { margin-top: 24px; padding-top: 12px; border-top: 1px solid var(--line); text-align: right; color: var(--muted); font-size: 12px; }
 .panel { padding: 18px; margin-bottom: 16px; }
 .filters { display: grid; grid-template-columns: repeat(4, minmax(150px, 1fr)); gap: 11px; align-items: end; }
+.editFilters { grid-template-columns: repeat(3, minmax(150px, 1fr)); }
 .idWrap { display: flex; gap: 7px; }
 .idWrap input { min-width: 0; }
 .idLink { border: 0; background: none; color: var(--p); font-size: 12px; font-weight: 700; padding: 0; margin-bottom: 6px; text-decoration: underline; }
@@ -159,6 +160,13 @@ p { margin: 12px 0; }
 .filterRow { display: grid; grid-template-columns: 220px 125px minmax(180px, 1fr) auto; gap: 9px; align-items: end; margin-top: 10px; }
 .multiSelect { min-height: 105px; }
 .sortButton { border: 0; background: transparent; padding: 0; font: inherit; font-weight: inherit; color: inherit; text-align: left; }
+.columnSettings { margin-bottom: 16px; }
+.columnSettings summary { cursor: pointer; font-weight: 700; color: var(--p); }
+.columnGroup { border: 1px solid var(--line); border-radius: 9px; padding: 12px; margin: 12px 0; min-width: 0; }
+.columnGroup legend { font-weight: 700; }
+.columnOptions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 8px 16px; }
+.columnOption { display: flex; align-items: center; gap: 8px; margin: 0; font-weight: 500; }
+.columnOption input { width: auto; flex-shrink: 0; }
 .legacyValues { margin-top: 12px; overflow-wrap: anywhere; }
 .filterRows { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--line); }
 .addFilter { margin-top: 12px; }

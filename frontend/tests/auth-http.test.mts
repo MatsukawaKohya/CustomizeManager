@@ -151,7 +151,13 @@ test("HTTP authentication protects every data API and enforces cookies, password
         const editorSaved = await call<{ changes: number }>("/api/corporations", "PATCH", patch, editorCookie);
         assert.equal(editorSaved.status, 200);
         assert.equal(editorSaved.data.changes, 0);
+        assert.equal((await call("/api/staff", "GET", undefined, adminCookie)).status, 200);
         assert.equal((await call("/api/staff", "GET", undefined, editorCookie)).status, 403);
+        assert.equal((await call("/api/staff", "GET", undefined, viewerCookie)).status, 403);
+        for (const cookie of [adminCookie, editorCookie, viewerCookie]) {
+            assert.equal((await call("/api/corporations", "POST",
+                { product: "001", identifier: "DISABLED", name: "Must not create", header: {} }, cookie)).status, 403);
+        }
         assert.equal((await call("/api/masters", "GET", undefined, editorCookie)).status, 403);
         assert.equal((await call("/api/corporations", "PATCH", patch, viewerCookie)).status, 403);
         assert.equal((await call("/api/corporations", "GET", undefined, viewerCookie)).status, 200);

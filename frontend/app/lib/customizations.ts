@@ -1,6 +1,7 @@
 export const PRODUCT_CODES = ["001", "002"] as const;
 export type ProductCode = (typeof PRODUCT_CODES)[number];
 export type FieldValues = Record<string, string | null>;
+export const CORPORATION_CREATION_ENABLED = false;
 
 export interface FieldDefinition {
     label: string;
@@ -128,21 +129,52 @@ export interface Metadata {
 }
 
 export type SearchOperator = "eq" | "contains" | "gte" | "lte";
+const DEFAULT_SEARCH_COLUMNS = [
+    { key: "product_kbn", label: "製品区分", scope: "head", field: "product_kbn" },
+    { key: "houzin_id", label: "法人識別子", scope: "head", field: "houzin_id" },
+    { key: "houzin_name", label: "法人名", scope: "head", field: "houzin_name" },
+    { key: "houzin_type_kbn", label: "法人区分", scope: "head", field: "houzin_type_kbn" },
+    { key: "fiscal_year", label: "会計年度", scope: "body", field: "fiscal_year" },
+    { key: "customize_no", label: "一覧項番", scope: "body", field: "customize_no" },
+    { key: "project_code", label: "プロジェクトコード", scope: "body", field: "project_code" },
+    { key: "gyoumu", label: "業務", scope: "body", field: "gyoumu" },
+    { key: "function_content", label: "機能内容", scope: "body", field: "function_content" },
+    { key: "program_name", label: "プログラム", scope: "body", field: "program_name" },
+    { key: "function_type", label: "機能種別", scope: "body", field: "function_type" },
+    { key: "status", label: "ステータス", scope: "body", field: "status" }
+] as const;
 export const SEARCH_COLUMNS = [
-    { key: "product_kbn", label: "製品区分" },
-    { key: "houzin_id", label: "法人識別子" },
-    { key: "houzin_name", label: "法人名" },
-    { key: "houzin_type_kbn", label: "法人区分" },
-    { key: "fiscal_year", label: "会計年度" },
-    { key: "customize_no", label: "一覧項番" },
-    { key: "project_code", label: "プロジェクトコード" },
-    { key: "gyoumu", label: "業務" },
-    { key: "function_content", label: "機能内容" },
-    { key: "program_name", label: "プログラム" },
-    { key: "function_type", label: "機能種別" },
-    { key: "status", label: "ステータス" }
+    ...DEFAULT_SEARCH_COLUMNS,
+    ...Object.entries(HEADER_FIELDS).filter(([field]) =>
+        !DEFAULT_SEARCH_COLUMNS.some((column) => column.scope === "head" && column.field === field)
+    ).map(([field, definition]) => ({
+        key: `head.${field}` as const, label: `${definition.label}（法人/環境情報）`, scope: "head" as const, field
+    })),
+    ...Object.entries(BODY_FIELDS).filter(([field]) =>
+        !DEFAULT_SEARCH_COLUMNS.some((column) => column.scope === "body" && column.field === field)
+    ).map(([field, definition]) => ({
+        key: `body.${field}` as const, label: `${definition.label}（明細）`, scope: "body" as const, field
+    }))
 ] as const;
 export type SearchColumnKey = (typeof SEARCH_COLUMNS)[number]["key"];
+export const DEFAULT_SEARCH_COLUMN_KEYS: readonly SearchColumnKey[] = DEFAULT_SEARCH_COLUMNS.map((column) => column.key);
+const searchColumnMap = new Map<SearchColumnKey, (typeof SEARCH_COLUMNS)[number]>(
+    SEARCH_COLUMNS.map((column) => [column.key, column])
+);
+
+export function searchColumn(key: SearchColumnKey) {
+    const column = searchColumnMap.get(key);
+    if (!column) throw new InputError("表示項目が不正です。");
+    return column;
+}
+
+export function parseVisibleSearchColumns(value: unknown): SearchColumnKey[] {
+    if (!Array.isArray(value) || value.length === 0 ||
+        value.some((key) => typeof key !== "string" || !SEARCH_COLUMNS.some((column) => column.key === key))) {
+        throw new InputError("保存された表示項目が不正です。表示項目を選び直してください。");
+    }
+    return SEARCH_COLUMNS.filter((column) => value.includes(column.key)).map((column) => column.key);
+}
 export interface SearchFilter { field: string; value: string; operator?: SearchOperator; values?: string[] }
 export interface SearchConditions {
     product: string;
@@ -170,6 +202,38 @@ export const SEARCH_FIELDS = [
     ).map(([key, definition]) => ({ id: `head.${key}`, scope: "head" as const, key, ...definition }))
 ];
 
+export function searchFields(mode: "edit" | "view") {
+    return mode === "edit" ? SEARCH_FIELDS.filter((field) => field.scope === "body") : SEARCH_FIELDS;
+}
+
+export function searchConditionsForMode(conditions: SearchConditions, mode: "edit" | "view"): SearchConditions {
+    return mode === "edit" ? {
+        ...conditions, corporationType: "", filters: conditions.filters.filter((filter) =>
+            SEARCH_FIELDS.some((field) => field.id === filter.field && field.scope === "body"))
+    } : conditions;
+}
+
+export function matchingCorporations(
+    corporations: readonly CorporationOption[], identifier: string, product = "", name = ""
+): CorporationOption[] {
+    const normalizedId = normalizeSearch(identifier);
+    const normalizedName = normalizeSearch(name);
+    return corporations.filter((row) => (!product || row.product_kbn === product) &&
+        normalizeSearch(row.houzin_id).includes(normalizedId) &&
+        normalizeSearch(row.houzin_name).includes(normalizedName));
+}
+
+export function selectSearchCorporation(conditions: SearchConditions, corporation: CorporationOption): SearchConditions {
+    return {
+        ...conditions, corporationProduct: corporation.product_kbn,
+        identifier: corporation.houzin_id, corporationName: corporation.houzin_name,
+        filters: conditions.filters.map((filter) =>
+            SEARCH_FIELDS.find((field) => field.id === filter.field)?.masterByProduct &&
+            filter.value[3] === ":" && filter.value.slice(0, 3) !== corporation.product_kbn ?
+                { ...filter, value: "" } : filter)
+    };
+}
+
 export interface SearchRow extends CorporationOption {
     body_id: string | null;
     fiscal_year: string | null;
@@ -180,6 +244,8 @@ export interface SearchRow extends CorporationOption {
     program_name: string | null;
     function_type: string | null;
     status: string | null;
+    header: FieldValues;
+    body: FieldValues | null;
 }
 
 export interface SearchResult {
@@ -304,8 +370,14 @@ export function displayValue(
 }
 
 export function searchDisplayValue(row: SearchRow, key: SearchColumnKey, masters: readonly MasterRow[]): string {
-    const definition = Object.hasOwn(HEADER_FIELDS, key) ? HEADER_FIELDS[key] : BODY_FIELDS[key];
-    return displayValue(row[key], definition, masters, row.product_kbn);
+    const column = searchColumn(key);
+    const definition = (column.scope === "head" ? HEADER_FIELDS : BODY_FIELDS)[column.field];
+    return displayValue(searchColumnValue(row, key), definition, masters, row.product_kbn);
+}
+
+export function searchColumnValue(row: SearchRow, key: SearchColumnKey): string | null {
+    const column = searchColumn(key);
+    return (column.scope === "head" ? row.header : row.body)?.[column.field] ?? null;
 }
 
 export function createSearchCsv(rows: readonly SearchRow[], masters: readonly MasterRow[]): string {
@@ -316,7 +388,7 @@ export function createSearchCsv(rows: readonly SearchRow[], masters: readonly Ma
     return "\uFEFF" + [
         SEARCH_COLUMNS.map((column) => cell(column.label)).join(","),
         ...rows.map((row) => SEARCH_COLUMNS.map(({ key }) =>
-            cell(row[key] === null || row[key] === "" ? "" : searchDisplayValue(row, key, masters))
+            cell(searchColumnValue(row, key) === null || searchColumnValue(row, key) === "" ? "" : searchDisplayValue(row, key, masters))
         ).join(","))
     ].join("\r\n") + "\r\n";
 }
@@ -531,7 +603,7 @@ export function parseSearchInput(value: unknown) {
     const params = new URLSearchParams();
     const fields: readonly [string, string, number][] = [
         ["product", "製品区分", 3], ["corporationProduct", "法人の製品区分", 3], ["identifier", "法人識別子", 20],
-        ["corporationType", "法人区分", 20], ["sort", "並び替え項目", 30], ["direction", "並び順", 4]
+        ["corporationType", "法人区分", 20], ["sort", "並び替え項目", 100], ["direction", "並び順", 4]
     ];
     for (const [key, label, maximum] of fields) {
         if (input[key] !== undefined) params.set(key, text(input[key], label, maximum));

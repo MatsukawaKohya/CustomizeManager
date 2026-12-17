@@ -11,7 +11,8 @@ import { PasswordChangeForm } from "./components/password-change-form";
 import { ThemeToggle } from "./components/theme-control";
 import { AUTH_PROVIDER_NAMES, canEdit, ROLE_NAMES, type SessionUser } from "./lib/staff";
 import {
-    BODY_FIELDS, fieldEditable, HEADER_FIELDS, INITIAL_SEARCH, SEARCH_FIELDS,
+    BODY_FIELDS, CORPORATION_CREATION_ENABLED, fieldEditable, HEADER_FIELDS, INITIAL_SEARCH,
+    matchingCorporations, searchConditionsForMode, selectSearchCorporation,
     type FieldValues, type HistoryRow, type Metadata,
     type MasterRow, type RecordDetail, type RecordKey, type SearchColumnKey, type SearchConditions,
     type SearchResult, type SearchRow
@@ -65,7 +66,7 @@ export default function Home() {
     const [metadataRefresh, setMetadataRefresh] = useState(0);
     const [editConditions, setEditConditions] = useState<SearchConditions>(INITIAL_SEARCH);
     const [viewConditions, setViewConditions] = useState<SearchConditions>(INITIAL_SEARCH);
-    const [picker, setPicker] = useState<"edit" | "view" | null>(null);
+    const [picker, setPicker] = useState<{ mode: "edit" | "view"; searchOnSelect: boolean } | null>(null);
     const [mode, setMode] = useState<"edit" | "view">("view");
     const [applied, setApplied] = useState<SearchConditions>(INITIAL_SEARCH);
     const [results, setResults] = useState<SearchResult | null>(null);
@@ -177,8 +178,24 @@ export default function Home() {
 
     async function runSearch(conditions: SearchConditions, selectedMode: "edit" | "view", pageNumber = 1) {
         if (!user || (selectedMode === "edit" && !canEdit(user))) { setError("編集対象検索を利用する権限がありません。"); return; }
+        conditions = searchConditionsForMode(conditions, selectedMode);
+        if (!conditions.corporationProduct) {
+            conditions = { ...conditions, identifier: conditions.identifier.trim() };
+            if (conditions.identifier) {
+                if (!metadata) { setError("法人の選択肢を読み込んでから検索してください。"); return; }
+                const candidates = matchingCorporations(metadata.corporations, conditions.identifier, conditions.product);
+                if (!candidates.length) { setError("法人識別子に一致する法人がありません。入力や製品区分を確認してください。"); return; }
+                if (candidates.length > 1) {
+                    setError(""); setPicker({ mode: selectedMode, searchOnSelect: true });
+                    return;
+                }
+                conditions = selectSearchCorporation(conditions, candidates[0]);
+                const update = selectedMode === "edit" ? setEditConditions : setViewConditions;
+                update(conditions);
+            }
+        }
         if (selectedMode === "edit" && (!conditions.identifier || !conditions.corporationProduct)) {
-            setError("編集では、先に法人識別子の選択から対象法人を特定してください。");
+            setError("編集では、法人識別子を入力するか候補から対象法人を選択してください。");
             return;
         }
         requestController.current?.abort();
@@ -240,6 +257,7 @@ export default function Home() {
 
     async function createHeader() {
         if (!newCorporation || saving) return;
+        if (!CORPORATION_CREATION_ENABLED) { setCreationError("法人情報の新規登録は現在停止しています。"); return; }
         if (!user || !canEdit(user)) { setCreationError("法人情報を登録する権限がありません。"); return; }
         setSaving(true); setCreationError("");
         try {
@@ -358,7 +376,7 @@ export default function Home() {
         <a className="skipLink" href="#main-content">本文へ移動</a>
         <aside className="side">
             <div className="brand">GrowOne財務会計<br />カスタマイズ照会システム</div>
-            <nav aria-label="メインメニュー">{NAVIGATION.map((item) =>
+            <nav aria-label="メインメニュー">{NAVIGATION.filter((item) => item.page !== "master" || user.role === "admin").map((item) =>
                 <button key={item.page} type="button" className={`nav${activeNavigation() === item.page ? " active" : ""}`}
                     aria-current={activeNavigation() === item.page ? "page" : undefined}
                     disabled={saving || (item.page === "editSearch" && !canEdit(user)) || (item.page === "master" && user.role !== "admin")}
@@ -392,9 +410,9 @@ export default function Home() {
                     <div className="head"><div><h2 ref={headingRef} tabIndex={-1}>メニュー</h2>
                         <p className="sub">法人別の環境情報とカスタマイズ履歴を確認します。</p></div></div>
                     <div className="cards">
-                        <button className="card menu" type="button" disabled={!canEdit(user)} onClick={() => navigate("editSearch")}><b>編集</b>法人を選択して情報・明細を編集。法人情報の新規登録</button>
+                        <button className="card menu" type="button" disabled={!canEdit(user)} onClick={() => navigate("editSearch")}><b>編集</b>法人を選択して情報・明細を編集。</button>
                         <button className="card menu" type="button" onClick={() => navigate("inquiry")}><b>照会</b>法人・カスタマイズを検索、確認</button>
-                        <button className="card menu" type="button" disabled={user.role !== "admin"} onClick={() => navigate("master")}><b>マスタメンテナンス</b>管理者のみ利用可能</button>
+                        {user.role === "admin" && <button className="card menu" type="button" onClick={() => navigate("master")}><b>マスタメンテナンス</b>管理者のみ利用可能</button>}
                     </div>
                     <p className="sub modeNotice">権限と区分マスターの編集可否設定で操作範囲を制限します。明細の新規登録・複製・削除は画面から行えません。</p>
                     <div className="sync">データ同期日：{metadata?.latestRegistration?.slice(0, 10).replaceAll("-", ".") ?? "未確認"}
@@ -406,16 +424,20 @@ export default function Home() {
                 {(page === "editSearch" || page === "inquiry") && <>
                     <div className="head"><div><h2 ref={headingRef} tabIndex={-1}>{TITLES[page]}</h2>
                         <p className="sub">条件を指定し、次画面で検索結果を確認します。</p></div>
-                        {page === "editSearch" && <button className="btn primary" type="button" disabled={!metadata}
+                        {page === "editSearch" && CORPORATION_CREATION_ENABLED && <button className="btn primary" type="button" disabled={!metadata}
                             onClick={() => { setCreationError(""); setNewCorporation({ product: "", identifier: "", name: "", header: {} }); }}>
                             ＋ 法人情報の新規登録</button>}
                     </div>
-                    {page === "editSearch" && <p className="sub">法人情報（ヘッダ）のみ新規登録できます。明細はカスタマイズ一覧から取得・更新する運用を予定しています。定期取込機能は未実装です。</p>}
+                    {page === "editSearch" && !CORPORATION_CREATION_ENABLED && <p className="sub">法人情報の新規登録は現在停止しています。</p>}
                     <SearchPanel prefix={page === "editSearch" ? "edit" : "view"}
                         conditions={page === "editSearch" ? editConditions : viewConditions}
                         metadata={metadata} disabled={!metadata}
-                        onChange={page === "editSearch" ? setEditConditions : setViewConditions}
-                        onSelect={() => setPicker(page === "editSearch" ? "edit" : "view")}
+                        onChange={(conditions) => {
+                            const selectedMode = page === "editSearch" ? "edit" : "view";
+                            const update = selectedMode === "edit" ? setEditConditions : setViewConditions;
+                            update(searchConditionsForMode(conditions, selectedMode));
+                        }}
+                        onSelect={() => setPicker({ mode: page === "editSearch" ? "edit" : "view", searchOnSelect: page === "editSearch" })}
                         onSearch={() => void runSearch(page === "editSearch" ? editConditions : viewConditions, page === "editSearch" ? "edit" : "view")} />
                 </>}
 
@@ -530,21 +552,17 @@ export default function Home() {
                 </>}
             </div>
         </main>
-        {picker && metadata && <CorporationPicker metadata={metadata} product={(picker === "edit" ? editConditions : viewConditions).product}
+        {picker && metadata && <CorporationPicker metadata={metadata} product={(picker.mode === "edit" ? editConditions : viewConditions).product}
+            initialIdentifier={(picker.mode === "edit" ? editConditions : viewConditions).identifier}
             onClose={() => setPicker(null)} onSelect={(corporation) => {
-                const current = picker === "edit" ? editConditions : viewConditions;
-                const conditions: SearchConditions = { ...current, corporationProduct: corporation.product_kbn,
-                    identifier: corporation.houzin_id, corporationName: corporation.houzin_name,
-                    filters: current.filters.map((filter) =>
-                        SEARCH_FIELDS.find((field) => field.id === filter.field)?.masterByProduct &&
-                        filter.value[3] === ":" && filter.value.slice(0, 3) !== corporation.product_kbn ?
-                            { ...filter, value: "" } : filter) };
-                const update = picker === "edit" ? setEditConditions : setViewConditions;
+                const current = picker.mode === "edit" ? editConditions : viewConditions;
+                const conditions = searchConditionsForMode(selectSearchCorporation(current, corporation), picker.mode);
+                const update = picker.mode === "edit" ? setEditConditions : setViewConditions;
                 update(conditions);
                 setPicker(null);
-                if (picker === "edit") void runSearch(conditions, "edit");
+                if (picker.searchOnSelect) void runSearch(conditions, picker.mode);
             }} />}
-        {newCorporation && metadata && <Modal title="法人/環境情報の新規登録" busy={saving} onClose={closeCreation}>
+        {CORPORATION_CREATION_ENABLED && newCorporation && metadata && <Modal title="法人/環境情報の新規登録" busy={saving} onClose={closeCreation}>
             <p className="sub">製品区分・法人識別子・法人名は必須です。同じ製品区分＋識別子は重複登録できません。明細は作成しません。</p>
             <form onSubmit={(event) => { event.preventDefault(); void createHeader(); }}>
                 <fieldset disabled={saving} className="formFieldset">

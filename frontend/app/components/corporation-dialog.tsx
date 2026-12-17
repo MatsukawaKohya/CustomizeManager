@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
-    displayValue, normalizeSearch,
+    displayValue, matchingCorporations,
     type CorporationOption, type Metadata
 } from "../lib/customizations";
 
@@ -35,18 +35,14 @@ export function Modal({ title, children, busy = false, onClose }: {
     );
 }
 
-export function CorporationPicker({ metadata, product, onSelect, onClose }: {
-    metadata: Metadata; product: string;
+export function CorporationPicker({ metadata, product, initialIdentifier = "", onSelect, onClose }: {
+    metadata: Metadata; product: string; initialIdentifier?: string;
     onSelect: (corporation: CorporationOption) => void; onClose: () => void;
 }) {
-    const [identifier, setIdentifier] = useState("");
+    const [identifier, setIdentifier] = useState(initialIdentifier);
     const [name, setName] = useState("");
-    const [applied, setApplied] = useState({ identifier: "", name: "" });
-    const rows = metadata.corporations.filter((row) =>
-        (!product || row.product_kbn === product) &&
-        normalizeSearch(row.houzin_id).includes(normalizeSearch(applied.identifier)) &&
-        normalizeSearch(row.houzin_name).includes(normalizeSearch(applied.name))
-    );
+    const [applied, setApplied] = useState({ identifier: initialIdentifier, name: "" });
+    const rows = matchingCorporations(metadata.corporations, applied.identifier, product, applied.name);
     return (
         <Modal title="法人識別子マスタ検索" onClose={onClose}>
             <p className="sub">法人識別子または法人名で検索し、製品区分を確認して選択します。</p>

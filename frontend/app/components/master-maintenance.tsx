@@ -46,6 +46,7 @@ export function MasterMaintenance({ metadata, onMasters, onBusyChange, user, onO
         } catch (failure: unknown) { setError(errorMessage(failure)); }
         finally { setBusy(false); onBusyChange(false); }
     }
+    if (user.role !== "admin") return <p className="error" role="alert">マスタメンテナンスは管理者のみ利用できます。</p>;
     return <>
         <div className="note">管理者用画面です。マスタの変更は実DBへ保存されます。</div>
         {notice && <p className="success" role="status">{notice}</p>}
@@ -60,7 +61,7 @@ export function MasterMaintenance({ metadata, onMasters, onBusyChange, user, onO
                     onOwnProfileChanged={onOwnProfileChanged} /> : <>
                 <div className="head"><h3>{typeName}{reference ? "" : "マスタ"}</h3>
                     <button className="btn primary" type="button" disabled={reference || fixed} onClick={() => edit()}
-                        title={reference ? "法人情報の新規登録・編集画面から更新します。" : fixed ? "製品仕様・DB項目に対応する固定コードです。" : undefined}>＋ 追加</button>
+                        title={reference ? "法人情報の編集画面から更新します。" : fixed ? "製品仕様・DB項目に対応する固定コードです。" : undefined}>＋ 追加</button>
                 </div>
                 {reference && <p className="sub">登録済み法人の参照一覧です。</p>}
                 {fixed && <p className="sub">コードの追加・変更はできません。名称・表示順・状態は編集できます。
