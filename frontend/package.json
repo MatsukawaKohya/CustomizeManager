@@ -16,6 +16,7 @@
     "reset-admin-password": "node --import ./scripts/register-server-only.mjs scripts/manage-admin.mts --reset-password"
   },
   "dependencies": {
+    "ldapts": "^9.3.6",
     "next": "16.4.6",
     "pg": "^8.23.1",
     "react": "19.3.0",

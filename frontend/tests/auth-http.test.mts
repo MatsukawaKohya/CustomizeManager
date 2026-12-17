@@ -57,9 +57,9 @@ test("HTTP authentication protects every data API and enforces cookies, password
         for (const path of ["/api/metadata", "/api/corporations", "/api/history?product=001&identifier=MR&bodyId=1", "/api/masters", "/api/staff"]) {
             assert.equal((await call(path)).status, 401);
         }
-        const microsoft = await call<AuthResponse>("/api/auth/microsoft");
-        assert.equal(microsoft.status, 501);
-        assert.equal(microsoft.cookie, null);
+        const microsoft = await fetch(new URL("/api/auth/microsoft", base));
+        assert.equal(microsoft.status, 404);
+        assert.equal(microsoft.headers.get("set-cookie"), null);
         const hash = await hashPassword(password);
         await pool.query(`
             INSERT INTO public.m_tanto (tanto_code, logon_id, tanto_name, role, password_hash, password_change_required, ins_user)

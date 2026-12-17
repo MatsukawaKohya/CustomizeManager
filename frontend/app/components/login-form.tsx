@@ -33,10 +33,9 @@ export function LoginForm({ checking, message, onAuthenticated }: {
     const [password, setPassword] = useState("");
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
-    const [microsoftMessage, setMicrosoftMessage] = useState("");
     async function login() {
         if (busy || checking) return;
-        setBusy(true); setError(""); setMicrosoftMessage("");
+        setBusy(true); setError("");
         try {
             const result = await requestJson<{ user: SessionUser }>("/api/auth/login", {
                 method: "POST", headers: { "Content-Type": "application/json" },
@@ -55,11 +54,6 @@ export function LoginForm({ checking, message, onAuthenticated }: {
         } catch (failure: unknown) { setError(errorMessage(failure)); setPassword(""); }
         finally { setBusy(false); }
     }
-    async function microsoft() {
-        setMicrosoftMessage("");
-        try { await requestJson("/api/auth/microsoft"); }
-        catch (failure: unknown) { setMicrosoftMessage(errorMessage(failure)); }
-    }
     return <section className="login">
         <div className="hero"><h1>GrowOne財務会計<br />カスタマイズ照会システム</h1></div>
         <div className="loginSide"><form className="card loginCard" onSubmit={(event) => { event.preventDefault(); void login(); }}>
@@ -75,12 +69,10 @@ export function LoginForm({ checking, message, onAuthenticated }: {
             {snapshot === "unavailable" && <p className="sub">このブラウザーではログオンIDの保存を利用できません。ログイン自体は可能です。</p>}
             {snapshot === "invalid" && <p className="note">保存されたログオンIDの形式が不正です。ログオンIDを入力し直してください。</p>}
             <button className="btn primary wide" disabled={busy || checking}>{checking ? "ログイン状態を確認中…" : busy ? "認証中…" : "ログイン"}</button>
-            <button className="btn secondary wide microsoftButton" type="button" disabled={busy || checking} onClick={() => void microsoft()}>
-                Microsoftアカウントでログイン（準備中）</button>
             {error && <p className="error" role="alert">{error}</p>}
             {message && !error && <p className="note" role="status">{message}</p>}
-            {microsoftMessage && <p className="note" role="status">{microsoftMessage}</p>}
-            <p className="sub">担当者マスタに登録されたログオンIDでログインします。初期管理者はターミナルから作成してください。</p>
+            <p className="sub">ADのログオンID（ドメインなし）でログインします。初回認証後に編集者として自動登録されます。</p>
+            <p className="sub">従来のローカルアカウントも同じボタンでログインできます。</p>
         </form></div>
     </section>;
 }

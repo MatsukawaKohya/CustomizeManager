@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
+import { createServer } from "node:net";
 import { test } from "node:test";
+import type { ConnectionOptions } from "node:tls";
+import { Client, InvalidCredentialsError, type DN, type SearchOptions, type SearchResult } from "ldapts";
+import { authenticateAd, type AdIdentity } from "../app/lib/ad.server.ts";
 import {
     getDatabasePool, updateRecord
 } from "../app/lib/customizations-db.server.ts";
@@ -73,6 +77,130 @@ test("passwords use unique salted hashes and reject corrupt stored hashes rather
     await assert.rejects(() => verifyPassword(password, "plain-text-or-invalid-hash"));
 });
 
+const AD_ENVIRONMENT = {
+    CUSTOMIZE_MANAGER_AD_URL: "ldaps://directory.example.test:636",
+    CUSTOMIZE_MANAGER_AD_DOMAIN: "EXAMPLE",
+    CUSTOMIZE_MANAGER_AD_BASE_DN: "DC=example,DC=test"
+};
+const AD_ENTRY = { dn: "CN=AD User,DC=example,DC=test", sAMAccountName: "ad_user", displayName: "AD User", mail: "ad_user@example.test" };
+
+test("AD login authenticates once with the unchanged password, looks up the same user, and closes the connection", async (context) => {
+    const raw = "  decompose\u0301d-password  ";
+    const login = parseLogin({ logonId: "AD_USER", password: raw });
+    const bound: string[][] = [];
+    context.mock.method(Client.prototype, "bind", async (name: string, password: string) => { bound.push([name, password]); });
+    const search = context.mock.method(Client.prototype, "search", async (base: DN | string, options?: SearchOptions): Promise<SearchResult> => {
+        assert.equal(base, AD_ENVIRONMENT.CUSTOMIZE_MANAGER_AD_BASE_DN);
+        assert.equal(options?.filter?.toString(), "(&(objectCategory=person)(objectClass=user)(sAMAccountName=ad_user))");
+        return { searchEntries: [AD_ENTRY], searchReferences: [] };
+    });
+    const unbind = context.mock.method(Client.prototype, "unbind", async () => {});
+    assert.deepEqual(await authenticateAd(login, AD_ENVIRONMENT), {
+        logonId: "ad_user", name: "AD User", mail: "ad_user@example.test"
+    });
+    assert.deepEqual(bound, [["EXAMPLE\\ad_user", raw]]);
+    assert.equal(search.mock.callCount(), 1);
+    assert.equal(unbind.mock.callCount(), 1);
+});
+
+test("AD credential rejection is not retried and infrastructure errors are explicit, without exposing credentials", async (context) => {
+    const password = secret();
+    let failure: Error = new InvalidCredentialsError();
+    const bind = context.mock.method(Client.prototype, "bind", async () => { throw failure; });
+    const search = context.mock.method(Client.prototype, "search", async (): Promise<SearchResult> => {
+        throw new Error("Rejected credentials must not reach a directory search");
+    });
+    const unbind = context.mock.method(Client.prototype, "unbind", async () => {});
+    const messages: unknown[][] = [];
+    context.mock.method(console, "error", (...values: unknown[]) => { messages.push(values); });
+    assert.equal(await authenticateAd({ logonId: "ad_user", password }, AD_ENVIRONMENT), null);
+    assert.equal(bind.mock.callCount(), 1);
+    assert.equal(search.mock.callCount(), 0);
+    failure = new Error(`Network detail not for the response: ${password}`);
+    await assert.rejects(() => authenticateAd({ logonId: "ad_user", password }, AD_ENVIRONMENT),
+        (error: unknown) => error instanceof InputError && error.status === 503 && !error.message.includes(password));
+    assert.equal(unbind.mock.callCount(), 2);
+    assert.ok(!JSON.stringify(messages).includes(password));
+});
+
+test("LDAP uses validated StartTLS unless insecure LDAP is explicitly enabled, and never binds after a TLS failure", async (context) => {
+    const steps: string[] = [];
+    let tlsFailure = false;
+    context.mock.method(console, "error", () => {});
+    context.mock.method(Client.prototype, "startTLS", async (options?: ConnectionOptions) => {
+        steps.push("tls");
+        assert.equal(options?.rejectUnauthorized, true);
+        assert.equal(options?.minVersion, "TLSv1.2");
+        if (tlsFailure) throw new Error("TLS unavailable");
+    });
+    context.mock.method(Client.prototype, "bind", async () => { steps.push("bind"); });
+    context.mock.method(Client.prototype, "search", async (): Promise<SearchResult> => ({
+        searchEntries: [AD_ENTRY], searchReferences: []
+    }));
+    context.mock.method(Client.prototype, "unbind", async () => { steps.push("unbind"); });
+    const environment = { ...AD_ENVIRONMENT, CUSTOMIZE_MANAGER_AD_URL: "ldap://directory.example.test:389" };
+    await authenticateAd({ logonId: "ad_user", password: secret() }, environment);
+    assert.deepEqual(steps, ["tls", "bind", "unbind"]);
+    steps.length = 0;
+    await authenticateAd({ logonId: "ad_user", password: secret() }, { ...environment, CUSTOMIZE_MANAGER_AD_ALLOW_INSECURE: "1" });
+    assert.deepEqual(steps, ["bind", "unbind"]);
+    steps.length = 0;
+    tlsFailure = true;
+    await assert.rejects(() => authenticateAd({ logonId: "ad_user", password: secret() }, environment),
+        (error: unknown) => error instanceof InputError && error.status === 503);
+    assert.deepEqual(steps, ["tls", "unbind"]);
+});
+
+test("LDAP and StartTLS begin with LDAP packets rather than unintended implicit TLS", async (context) => {
+    context.mock.method(console, "error", () => {});
+    const packets: number[] = [];
+    const server = createServer((socket) => {
+        socket.once("data", (packet) => { packets.push(packet[0]); socket.destroy(); });
+    });
+    await new Promise<void>((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(0, "127.0.0.1", resolve);
+    });
+    try {
+        const address = server.address();
+        assert.ok(address && typeof address !== "string");
+        for (const insecure of ["1", "0"]) {
+            await assert.rejects(() => authenticateAd({ logonId: "ad_user", password: secret() }, {
+                ...AD_ENVIRONMENT, CUSTOMIZE_MANAGER_AD_URL: `ldap://127.0.0.1:${address.port}`,
+                CUSTOMIZE_MANAGER_AD_ALLOW_INSECURE: insecure
+            }), (error: unknown) => error instanceof InputError && error.status === 503);
+        }
+        assert.deepEqual(packets, [0x30, 0x30]);
+    } finally {
+        await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+});
+
+test("AD login rejects missing or unsafe configuration, blank credentials, and mismatched directory identities", async (context) => {
+    const bind = context.mock.method(Client.prototype, "bind", async () => {});
+    let result: SearchResult = { searchEntries: [{ ...AD_ENTRY, sAMAccountName: "someone_else" }], searchReferences: [] };
+    context.mock.method(Client.prototype, "search", async () => result);
+    context.mock.method(Client.prototype, "unbind", async () => {});
+    const login = { logonId: "ad_user", password: secret() };
+    for (const environment of [
+        {}, { ...AD_ENVIRONMENT, CUSTOMIZE_MANAGER_AD_URL: "https://directory.example.test" },
+        { ...AD_ENVIRONMENT, CUSTOMIZE_MANAGER_AD_URL: "ldap://account:secret@directory.example.test" },
+        { ...AD_ENVIRONMENT, CUSTOMIZE_MANAGER_AD_ALLOW_INSECURE: "true" }
+    ]) {
+        await assert.rejects(() => authenticateAd(login, environment),
+            (error: unknown) => error instanceof InputError && error.status === 503);
+    }
+    await assert.rejects(() => authenticateAd({ ...login, password: "" }, AD_ENVIRONMENT), InputError);
+    await assert.rejects(() => authenticateAd({ ...login, logonId: "ad_user@elsewhere.test" }, AD_ENVIRONMENT), InputError);
+    assert.equal(bind.mock.callCount(), 0);
+    assert.equal(await authenticateAd(login, AD_ENVIRONMENT), null);
+    result = { searchEntries: [], searchReferences: [] };
+    assert.equal(await authenticateAd(login, AD_ENVIRONMENT), null);
+    result = { searchEntries: [AD_ENTRY, AD_ENTRY], searchReferences: [] };
+    await assert.rejects(() => authenticateAd(login, AD_ENVIRONMENT),
+        (error: unknown) => error instanceof InputError && error.status === 503);
+});
+
 test("blank staff codes request auto-numbering only on creation; manual codes and edit requirements are preserved", () => {
     const fields = {
         logon_id: "test", tanto_name: "Test", valid_from: "2026-12-02", valid_until: null,
@@ -122,7 +250,7 @@ test("staff login, lockout, permissions, password change and revocation work in 
         } else {
             admin = await saveStaff(client, adminInput, {
                 tanto_code: adminInput.tanto_code, logon_id: adminInput.logon_id, tanto_name: adminInput.tanto_name,
-                role: "admin", password_change_required: false
+                role: "admin", auth_provider: "local", password_change_required: false
             }, true);
             admin = await setStaffPassword(client, admin.tanto_code, adminPassword, admin.tanto_code, false);
         }
@@ -160,6 +288,53 @@ test("staff login, lockout, permissions, password change and revocation work in 
         `, [sessionHash(adminLogin.token)])).rows[0];
         assert.equal(Number(ttl.seconds), SESSION_SECONDS);
         assert.notEqual(ttl.token_hash, adminLogin.token);
+        const neverAd = async () => { throw new Error("Local or disabled accounts must not contact AD"); };
+        assert.equal((await attemptLogin(client, { logonId: admin.logon_id, password: secret() }, null, neverAd)).ok, false);
+        const preservedAdmin = await attemptLogin(client, { logonId: admin.logon_id, password: adminPassword }, null, neverAd);
+        assert.ok(preservedAdmin.ok);
+        assert.equal(preservedAdmin.user.auth_provider, "local");
+        assert.equal(preservedAdmin.user.role, "admin");
+        const adIdentity: AdIdentity = { logonId: `ad_${suffix}`, name: "Rollback AD editor", mail: null };
+        const adPassword = "AD-decompose\u0301d-password";
+        const adCredentials = parseLogin({ logonId: adIdentity.logonId, password: adPassword });
+        const verifyAd = async (login: { logonId: string; password: string }) => {
+            assert.equal(login.password, adPassword);
+            return adIdentity;
+        };
+        assert.equal((await attemptLogin(client, adCredentials, null, async () => null)).ok, false);
+        assert.equal((await client.query("SELECT COUNT(*)::integer AS count FROM public.m_tanto WHERE logon_id = $1", [adIdentity.logonId])).rows[0].count, 0);
+        const adLogin = await attemptLogin(client, adCredentials, null, verifyAd);
+        assert.ok(adLogin.ok);
+        assert.equal(adLogin.user.auth_provider, "ad");
+        assert.equal(adLogin.user.role, "editor");
+        assert.equal(adLogin.user.password_change_required, false);
+        assert.equal((await requireSession(adLogin.token, ["editor"], client)).tanto_code, adLogin.user.tanto_code);
+        await assert.rejects(() => requireSession(adLogin.token, ["admin"], client), forbidden);
+        const adStored = (await client.query("SELECT password_hash FROM public.m_tanto WHERE tanto_code = $1", [adLogin.user.tanto_code])).rows[0];
+        assert.equal(adStored.password_hash, null);
+        const adAgain = await attemptLogin(client, adCredentials, null, verifyAd);
+        assert.ok(adAgain.ok);
+        assert.equal(adAgain.user.tanto_code, adLogin.user.tanto_code);
+        assert.equal((await client.query("SELECT COUNT(*)::integer AS count FROM public.m_tanto WHERE logon_id = $1", [adIdentity.logonId])).rows[0].count, 1);
+        assert.equal((await attemptLogin(client, adCredentials, null, async () => null)).ok, false);
+        await assert.rejects(() => attemptLogin(client, adCredentials, null, async () => {
+            throw new InputError("AD service unavailable", 503);
+        }), (error: unknown) => error instanceof InputError && error.status === 503);
+        assert.equal((await client.query("SELECT failed_attempts FROM public.m_tanto WHERE tanto_code = $1", [adLogin.user.tanto_code])).rows[0].failed_attempts, 1);
+        const adRow = await getStaff(adLogin.user.tanto_code, client);
+        await assert.rejects(() => resetStaffPassword(client, adRow.tanto_code, secret(), adRow.version, admin), InputError);
+        await assert.rejects(() => attemptPasswordChange(client, adAgain.token, adPassword, secret()), InputError);
+        await assert.rejects(() => saveStaff(client, profile(adRow, { logon_id: `other_${suffix}` }), admin, false), InputError);
+        if (baseline.staff === "0") {
+            const adAdministrator = await saveStaff(client, profile(adRow, { role: "admin" }), admin, false);
+            await assert.rejects(() => saveStaff(client, profile(admin, { del_flg: "1" }), admin, false),
+                (error: unknown) => error instanceof InputError && error.status === 409);
+            await saveStaff(client, profile(adAdministrator, { role: "editor" }), admin, false);
+        }
+        await saveStaff(client, profile(await getStaff(adRow.tanto_code, client), { del_flg: "1" }), admin, false);
+        assert.equal((await attemptLogin(client, adCredentials, null, neverAd)).ok, false);
+        assert.equal(await getSessionUser(adLogin.token, client), null);
+        assert.equal((await client.query("SELECT COUNT(*)::integer AS count FROM public.m_tanto WHERE logon_id = $1", [adIdentity.logonId])).rows[0].count, 1);
         const editorInitial = await attemptLogin(client, { logonId: editor.logon_id, password: editorPassword });
         assert.ok(editorInitial.ok);
         assert.equal(editorInitial.user.password_change_required, true);
@@ -227,9 +402,9 @@ test("staff login, lockout, permissions, password change and revocation work in 
         const audit = (await client.query<{ old_value: string | null; new_value: string | null }>(`
             SELECT old_value, new_value FROM public.wg_cust_change_history
             WHERE master_type_code = 'staff' AND entity_id = ANY($1)
-        `, [[admin.tanto_code, editor.tanto_code, viewer.tanto_code]])).rows;
+        `, [[admin.tanto_code, editor.tanto_code, viewer.tanto_code, adRow.tanto_code]])).rows;
         const serialized = JSON.stringify(audit);
-        assert.ok(!serialized.includes("$scrypt$") && ![adminPassword, editorPassword, viewerPassword, editorNew, resetPassword]
+        assert.ok(!serialized.includes("$scrypt$") && ![adminPassword, editorPassword, viewerPassword, editorNew, resetPassword, adPassword]
             .some((password) => serialized.includes(password)));
         await client.query("ROLLBACK");
         const after = (await client.query(`

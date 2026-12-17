@@ -16,7 +16,7 @@ import type { SessionUser } from "../app/lib/staff.ts";
 
 const TEST_ACTOR: SessionUser = {
     tanto_code: "TEST_ACTOR", logon_id: "test-actor", tanto_name: "Validation actor",
-    role: "admin", password_change_required: false
+    role: "admin", auth_provider: "local", password_change_required: false
 };
 
 function masterRow(type: string, code: string, name: string, flag: string | null = null): MasterRow {

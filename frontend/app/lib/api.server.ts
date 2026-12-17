@@ -25,7 +25,7 @@ export function apiFailure(error: unknown) {
     console.error(`[CustomizeManager] API処理失敗: ${error instanceof Error ? error.name : "UnknownError"} ${code}`);
     const message = error instanceof DatabaseConfigurationError ? error.message :
         code === "42P01" ? "必要なDBテーブルがありません。履歴・担当者・認証用テーブル追加SQLの適用状況を確認してください。" :
-        code === "42703" ? "DBの項目定義が旧版です。基本設計対応SQLを適用してからアプリを更新してください。" :
+        code === "42703" ? "DBの項目定義が旧版です。基本設計対応・AD認証追加SQLの適用状況を確認してください。" :
         code === "55P03" ? "ほかの操作がデータを更新中です。少し待ってから再実行してください。" :
         "Cus一覧DBの処理に失敗しました。接続設定・ネットワークを確認して再実行してください。";
     return json({ error: message }, 503);

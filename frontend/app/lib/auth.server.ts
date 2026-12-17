@@ -2,19 +2,19 @@ import "server-only";
 import type { Pool, PoolClient } from "pg";
 import { getDatabasePool, inTransaction } from "./customizations-db.server.ts";
 import { InputError } from "./customizations.ts";
-import { createSessionToken, hashPassword, sessionHash, validSessionToken, verifyPassword } from "./password.server.ts";
-import { lockStaffManagement, setStaffPassword } from "./staff-db.server.ts";
+import { createSessionToken, sessionHash, validSessionToken, verifyPassword } from "./password.server.ts";
+import { authenticateAd, type AdAuthenticator } from "./ad.server.ts";
+import { lockStaffManagement, registerAdStaff, setStaffPassword } from "./staff-db.server.ts";
 import { AuthError, MAX_LOGIN_FAILURES, SESSION_SECONDS, requireRole, type SessionUser, type StaffRole } from "./staff.ts";
 
 export const SESSION_COOKIE = "customize_session";
 type Executor = Pool | PoolClient;
 const ALL_ROLES: readonly StaffRole[] = ["admin", "editor", "viewer"];
 const LOGIN_FAILURE = "ログオンIDまたはパスワードが正しくないか、利用できない担当者です。繰り返し失敗した場合は15分待つか管理者に確認してください。";
-let dummyHash: Promise<string> | undefined;
 let passwordRequests = 0;
 
 interface CredentialRow extends SessionUser {
-    password_hash: string;
+    password_hash: string | null;
     auth_version: string;
     failed_attempts: number;
     locked_until: Date | null;
@@ -26,14 +26,14 @@ export type LoginAttempt = { ok: true; user: SessionUser; token: string; expires
 function userValue(row: SessionUser): SessionUser {
     return {
         tanto_code: row.tanto_code, logon_id: row.logon_id, tanto_name: row.tanto_name,
-        role: row.role, password_change_required: row.password_change_required,
+        role: row.role, auth_provider: row.auth_provider, password_change_required: row.password_change_required,
         ...(row.session_expires_at ? { session_expires_at: row.session_expires_at } : {})
     };
 }
 
 async function credentialRow(client: PoolClient, column: "logon_id" | "tanto_code", value: string) {
     return (await client.query<CredentialRow>(`
-        SELECT tanto_code, logon_id, tanto_name, role, password_change_required, password_hash,
+        SELECT tanto_code, logon_id, tanto_name, role, auth_provider, password_change_required, password_hash,
             auth_version::text, failed_attempts, locked_until,
             COALESCE(locked_until > CLOCK_TIMESTAMP(), false) AS locked,
             (del_flg = 0 AND valid_from <= CURRENT_DATE AND
@@ -51,13 +51,30 @@ async function failedAttempt(client: PoolClient, row: CredentialRow) {
     `, [row.tanto_code, count, MAX_LOGIN_FAILURES]);
 }
 
-export async function attemptLogin(client: PoolClient, login: { logonId: string; password: string }, previousToken: string | null = null): Promise<LoginAttempt> {
-    dummyHash ??= hashPassword("Dummy account password, not a usable credential.");
-    const dummy = await dummyHash;
-    const row = await credentialRow(client, "logon_id", login.logonId);
-    const matches = await verifyPassword(login.password, row?.password_hash ?? dummy);
-    if (!row || !row.usable || row.locked) return { ok: false };
-    if (!matches) { await failedAttempt(client, row); return { ok: false }; }
+export async function attemptLogin(client: PoolClient, login: { logonId: string; password: string },
+    previousToken: string | null = null, verifyAd: AdAuthenticator = authenticateAd): Promise<LoginAttempt> {
+    let row = await credentialRow(client, "logon_id", login.logonId);
+    if (row?.auth_provider === "local") {
+        if (row.password_hash === null) throw new Error("Local account has no password hash");
+        const matches = await verifyPassword(login.password.normalize("NFC"), row.password_hash);
+        if (!row.usable || row.locked) return { ok: false };
+        if (!matches) { await failedAttempt(client, row); return { ok: false }; }
+    } else {
+        if (row && (!row.usable || row.locked)) return { ok: false };
+        const identity = await verifyAd(login);
+        if (!identity) {
+            if (row) await failedAttempt(client, row);
+            return { ok: false };
+        }
+        if (identity.logonId.toLowerCase() !== login.logonId.toLowerCase()) {
+            throw new InputError("AD認証結果のログオンIDが一致しません。管理者に確認してください。", 503);
+        }
+        if (!row) {
+            await registerAdStaff(client, identity);
+            row = await credentialRow(client, "logon_id", identity.logonId);
+        }
+        if (!row || row.auth_provider !== "ad" || !row.usable || row.locked) return { ok: false };
+    }
     await client.query(`
         UPDATE public.m_tanto SET failed_attempts = 0, locked_until = NULL, last_login_at = CLOCK_TIMESTAMP()
         WHERE tanto_code = $1
@@ -93,7 +110,7 @@ export async function loginWithPassword(login: { logonId: string; password: stri
 export async function getSessionUser(token: string | null, executor: Executor = getDatabasePool(), lock = false): Promise<SessionUser | null> {
     if (!validSessionToken(token)) return null;
     const row = (await executor.query<SessionUser>(`
-        SELECT t.tanto_code, t.logon_id, t.tanto_name, t.role, t.password_change_required,
+        SELECT t.tanto_code, t.logon_id, t.tanto_name, t.role, t.auth_provider, t.password_change_required,
             to_jsonb(s.expires_at) #>> '{}' AS session_expires_at
         FROM public.wg_auth_session s JOIN public.m_tanto t ON t.tanto_code = s.tanto_code
         WHERE s.token_hash = $1 AND s.auth_version = t.auth_version AND s.expires_at > CLOCK_TIMESTAMP()
@@ -124,6 +141,8 @@ export async function attemptPasswordChange(client: PoolClient, token: string, c
     const user = await requireSession(token, ALL_ROLES, client, { lock: true, allowPasswordChange: true });
     const row = await credentialRow(client, "tanto_code", user.tanto_code);
     if (!row) throw new AuthError("ログインが必要です。", "UNAUTHENTICATED", 401);
+    if (row.auth_provider === "ad") throw new InputError("ADアカウントのパスワードは本アプリでは変更できません。AD側で変更してください。");
+    if (row.password_hash === null) throw new Error("Local account has no password hash");
     const matches = await verifyPassword(currentPassword, row.password_hash);
     if (row.locked) return false;
     if (!matches) { await failedAttempt(client, row); return false; }

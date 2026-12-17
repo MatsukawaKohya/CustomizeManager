@@ -42,10 +42,10 @@ p { margin: 12px 0; }
 .danger { background: #fee2e2; color: #b91c1c; }
 .wide { width: 100%; }
 .shell { min-height: 100vh; display: grid; grid-template-columns: 245px minmax(0, 1fr); align-items: stretch; }
-.side { background: var(--nav); padding: 22px 15px; color: #dbeafe; display: flex; flex-direction: column; min-height: 100vh; }
-.brand { font-weight: 800; color: #fff; padding: 8px 10px 24px; }
-.side nav { display: flex; flex-direction: column; }
-.nav { border: 0; background: transparent; color: #cbd5e1; text-align: left; padding: 12px; border-radius: 9px; margin: 2px; white-space: nowrap; }
+.side { background: var(--nav); padding: 22px 15px; color: #dbeafe; display: flex; flex-direction: column; position: sticky; top: 0; align-self: start; height: 100vh; height: 100dvh; min-height: 0; overflow: hidden; z-index: 10; }
+.brand { font-weight: 800; color: #fff; padding: 8px 10px 24px; flex-shrink: 0; }
+.side nav { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; overflow: auto; }
+.nav { border: 0; background: transparent; color: #cbd5e1; text-align: left; padding: 12px; border-radius: 9px; margin: 2px; white-space: nowrap; flex-shrink: 0; }
 .nav.active, .nav:hover { background: #263755; color: #fff; }
 .logout { margin-top: auto; }
 .top { height: 68px; background: #fff; border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 27px; font-weight: 800; }
@@ -114,7 +114,6 @@ tbody tr:hover { background: #f8fafc; }
 .fieldBadge.fse { background: #dbeafe; color: #1d4ed8; }
 .fieldHint { margin: 4px 0 0; }
 .formFieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
-.microsoftButton { margin-top: 12px; white-space: normal; }
 .authUser { display: flex; align-items: center; gap: 8px; }
 .authUserName { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .compactButton { padding: 6px 9px; font-size: 12px; }
@@ -127,8 +126,8 @@ tbody tr:hover { background: #f8fafc; }
 @media (max-width: 850px) {
     .login { grid-template-columns: 1fr; }
     .hero { display: none; }
-    .shell { grid-template-columns: 1fr; }
-    .side { flex-direction: row; overflow: auto; padding: 7px; min-height: auto; }
+    .shell { display: block; }
+    .side { flex-direction: row; height: auto; padding: 7px; }
     .side nav { flex-direction: row; }
     .brand { display: none; }
     .logout { margin-left: auto; margin-top: 2px; }

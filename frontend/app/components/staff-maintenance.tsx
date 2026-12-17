@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
 import { normalizeSearch } from "../lib/customizations";
 import { errorMessage, requestJson } from "../lib/client-api";
-import { PASSWORD_MIN, PASSWORD_MAX, ROLE_NAMES, type StaffRole, type StaffRow } from "../lib/staff";
+import { AUTH_PROVIDER_NAMES, PASSWORD_MIN, PASSWORD_MAX, ROLE_NAMES, type AuthProvider, type StaffRole, type StaffRow } from "../lib/staff";
 import { Modal } from "./corporation-dialog";
 
 interface Draft {
     tanto_code: string; logon_id: string; tanto_name: string; tanto_name_kana: string;
     mail_address: string; contact: string; remarks: string; valid_from: string; valid_until: string;
     role: StaffRole; del_flg: "0" | "1"; version: string | null; password: string; passwordConfirm: string;
+    auth_provider: AuthProvider;
 }
 type StaffDialog = { kind: "create" | "edit" | "password"; input: Draft };
 
@@ -18,6 +19,7 @@ function initialDraft(row?: StaffRow): Draft {
         contact: row?.contact ?? "", remarks: row?.remarks ?? "",
         valid_from: row?.valid_from ?? new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" }),
         valid_until: row?.valid_until ?? "", role: row?.role ?? "viewer",
+        auth_provider: row?.auth_provider ?? "local",
         del_flg: row?.del_flg ?? "0", version: row?.version ?? null, password: "", passwordConfirm: ""
     };
 }
@@ -91,12 +93,13 @@ export function StaffMaintenance({ onBusyChange, onOwnProfileChanged, currentCod
         } catch (failure: unknown) { setError(errorMessage(failure)); }
         finally { setBusy(false); onBusyChange(false); }
     }
-    const field = (name: Exclude<keyof Draft, "role" | "del_flg" | "version">, label: string, maximum: number, type = "text", required = false) => dialog &&
+    const field = (name: Exclude<keyof Draft, "role" | "del_flg" | "version" | "auth_provider">, label: string, maximum: number, type = "text", required = false) => dialog &&
         <div className="field" key={name}><label htmlFor={`staff-${name}`}>{label}</label>
             <input id={`staff-${name}`} type={type} required={required} maxLength={maximum}
                 minLength={type === "password" ? PASSWORD_MIN : undefined}
-                value={dialog.input[name] ?? ""} readOnly={name === "tanto_code" && dialog.kind !== "create"}
-                className={name === "tanto_code" && dialog.kind !== "create" ? "disabled" : ""}
+                value={dialog.input[name] ?? ""}
+                readOnly={(name === "tanto_code" && dialog.kind !== "create") || (name === "logon_id" && dialog.input.auth_provider === "ad")}
+                className={(name === "tanto_code" && dialog.kind !== "create") || (name === "logon_id" && dialog.input.auth_provider === "ad") ? "disabled" : ""}
                 placeholder={name === "tanto_code" && dialog.kind === "create" ? "未入力で10桁の連番を自動採番" : undefined}
                 autoComplete={type === "password" ? "new-password" : "off"}
                 pattern={name === "tanto_code" ? "[A-Za-z0-9_\\-]+" : name === "logon_id" ? "[A-Za-z0-9_.@\\-]+" : undefined}
@@ -105,6 +108,7 @@ export function StaffMaintenance({ onBusyChange, onOwnProfileChanged, currentCod
         <div className="head"><h3>担当者マスタ</h3><button className="btn primary" type="button" disabled={busy || loading}
             onClick={() => open("create")}>＋ 担当者追加</button></div>
         <p className="sub">管理者のみ利用できます。権限・状態・有効期間・ログオンID・パスワードを変更した担当者の既存ログインは無効になります。</p>
+        <p className="sub">ADユーザーは初回ログイン時に編集者として自動登録されます。ADのパスワード変更・アカウントロック解除はAD側で行ってください。ここで追加する担当者はローカル認証です。</p>
         <div className="field"><label htmlFor="staff-search">担当者検索</label><input id="staff-search" value={search}
             placeholder="担当者コード・ログオンID・氏名・カナ" onChange={(event) => setSearch(event.target.value)} /></div>
         {notice && <p className="success" role="status">{notice}</p>}
@@ -113,10 +117,11 @@ export function StaffMaintenance({ onBusyChange, onOwnProfileChanged, currentCod
         }}>再取得</button></p>}
         {error && !dialog && <p className="error" role="alert">{error}</p>}
         <div className="tableWrap staffTable"><table><caption className="sr-only">担当者マスタ一覧</caption>
-            <thead><tr>{["担当者コード", "ログオンID", "担当者名", "権限", "メールアドレス", "有効期間", "状態", "ログイン停止", "更新日時", "操作"]
+            <thead><tr>{["担当者コード", "ログオンID", "担当者名", "認証", "権限", "メールアドレス", "有効期間", "状態", "ログイン停止", "更新日時", "操作"]
                 .map((label) => <th key={label}>{label}</th>)}</tr></thead>
             <tbody>{rows.map((row) => <tr key={row.tanto_code}>
-                <td>{row.tanto_code}</td><td>{row.logon_id}</td><td>{row.tanto_name}</td><td>{ROLE_NAMES[row.role]}</td>
+                <td>{row.tanto_code}</td><td>{row.logon_id}</td><td>{row.tanto_name}</td>
+                <td>{AUTH_PROVIDER_NAMES[row.auth_provider]}</td><td>{ROLE_NAMES[row.role]}</td>
                 <td>{row.mail_address || "－"}</td><td>{row.valid_from}〜{row.valid_until ?? "期限なし"}</td>
                 <td><span className={`badge${row.del_flg === "1" ? " neutral" : ""}`}>{row.del_flg === "0" ? "有効" : "無効"}</span>
                     {row.password_change_required && <div className="sub">初回パスワード変更が必要</div>}</td>
@@ -124,11 +129,12 @@ export function StaffMaintenance({ onBusyChange, onOwnProfileChanged, currentCod
                 <td>{row.upd_date?.replace("T", " ").slice(0, 19) ?? "－"}</td>
                 <td><div className="buttonGroup">
                     <button className="link" type="button" disabled={busy} onClick={() => open("edit", row)}>編集</button>
-                    <button className="link" type="button" disabled={busy} onClick={() => open("password", row)}>パスワード再設定</button>
+                    {row.auth_provider === "local" && <button className="link" type="button" disabled={busy}
+                        onClick={() => open("password", row)}>パスワード再設定</button>}
                     <button className="link" type="button" disabled={busy || row.locked_until === null} onClick={() => void unlock(row)}>停止解除</button>
                 </div></td>
             </tr>)}
-            {!rows.length && <tr><td colSpan={10}>{loading ? "担当者を読み込み中です…" : loadError ? "担当者を取得できませんでした。" : "該当する担当者はありません。"}</td></tr>}
+            {!rows.length && <tr><td colSpan={11}>{loading ? "担当者を読み込み中です…" : loadError ? "担当者を取得できませんでした。" : "該当する担当者はありません。"}</td></tr>}
             </tbody>
         </table></div>
         {dialog && <Modal title={dialog.kind === "password" ? "担当者パスワード再設定" : dialog.kind === "create" ? "担当者追加" : "担当者編集"}

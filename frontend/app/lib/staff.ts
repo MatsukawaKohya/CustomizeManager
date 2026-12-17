@@ -1,6 +1,8 @@
 import { InputError, objectInput } from "./customizations.ts";
 
 export type StaffRole = "admin" | "editor" | "viewer";
+export type AuthProvider = "local" | "ad";
+export const AUTH_PROVIDER_NAMES: Record<AuthProvider, string> = { local: "ローカル", ad: "AD" };
 export const ROLE_NAMES: Record<StaffRole, string> = { admin: "管理者", editor: "編集者", viewer: "閲覧者" };
 export const SESSION_SECONDS = 8 * 60 * 60;
 export const PASSWORD_MIN = 5;
@@ -12,6 +14,7 @@ export interface SessionUser {
     logon_id: string;
     tanto_name: string;
     role: StaffRole;
+    auth_provider: AuthProvider;
     password_change_required: boolean;
     session_expires_at?: string;
 }
@@ -120,7 +123,9 @@ export function parseLogin(value: unknown): { logonId: string; password: string 
     only(input, ["logonId", "password"]);
     const logonId = text(input.logonId, "ログオンID", 30).trim().toLowerCase();
     if (!/^[a-z0-9_.@-]+$/.test(logonId)) throw new InputError("ログオンIDを入力してください。");
-    return { logonId, password: passwordValue(input.password, false) };
+    const password = text(input.password, "パスワード", PASSWORD_MAX * 2);
+    passwordValue(password, false);
+    return { logonId, password };
 }
 
 export function staffVersion(value: unknown): string {

@@ -1,0 +1,868 @@
+<!doctype html>
+<html lang="ja">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="CustomizeManagerでADアカウントによるログインを実現した仕組み、実装、導入手順、運用と注意点を初心者向けに説明する資料。">
+    <title>ADアカウントでログインできる仕組みと導入手順 | CustomizeManager</title>
+    <style>
+        :root { color-scheme: light; --ink: #192b43; --muted: #52647a; --blue: #174b9b; --line: #d8e2ef; --paper: #fff; --bg: #f3f6fb; }
+        * { box-sizing: border-box; }
+        html { scroll-padding-top: 24px; }
+        body { margin: 0; background: var(--bg); color: var(--ink); font-family: "Segoe UI", "Yu Gothic", Meiryo, sans-serif; font-size: 16px; line-height: 1.9; }
+        a { color: var(--blue); text-underline-offset: 3px; overflow-wrap: anywhere; }
+        a:hover { text-decoration-thickness: 2px; }
+        :focus-visible { outline: 3px solid #a05a00; outline-offset: 4px; }
+        .skip { position: fixed; top: -100px; left: 16px; z-index: 20; padding: 10px 16px; background: #fff; }
+        .skip:focus { top: 12px; }
+        .cover { background: linear-gradient(125deg, #122640, #174b9b); color: #fff; padding: 48px 24px; }
+        .cover-inner { max-width: 1200px; margin: auto; }
+        .eyebrow { margin: 0 0 12px; font-size: 14px; letter-spacing: .08em; color: #cfe2ff; }
+        h1 { margin: 0 0 20px; font-size: clamp(26px, 3.5vw, 42px); line-height: 1.45; }
+        .lead { max-width: 880px; font-size: 18px; }
+        .meta { font-size: 14px; color: #dce9ff; }
+        .print-button { padding: 10px 18px; border: 1px solid #fff; border-radius: 7px; background: #fff; color: #143a74; font: inherit; font-weight: 700; cursor: pointer; }
+        .layout { display: grid; grid-template-columns: 250px minmax(0, 1fr); align-items: start; gap: 28px; max-width: 1250px; margin: auto; padding: 28px 24px 60px; }
+        .toc { position: sticky; top: 20px; max-height: calc(100vh - 40px); overflow: auto; padding: 20px; background: #fff; border: 1px solid var(--line); border-radius: 12px; font-size: 14px; }
+        .toc h2 { margin: 0 0 12px; font-size: 18px; border: 0; padding: 0; }
+        .toc ol { padding-left: 23px; margin: 0; }
+        .toc li { margin-bottom: 9px; }
+        .toc p { font-size: 12px; color: var(--muted); }
+        main { min-width: 0; }
+        section { margin-bottom: 24px; padding: 28px; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; scroll-margin-top: 24px; }
+        h2 { margin: 0 0 20px; padding-bottom: 12px; border-bottom: 2px solid #dbe8fa; font-size: 25px; line-height: 1.5; color: #163e77; }
+        h3 { margin: 28px 0 10px; font-size: 19px; line-height: 1.6; }
+        h4 { margin: 20px 0 8px; font-size: 16px; }
+        p { margin: 12px 0; }
+        li { margin-bottom: 8px; }
+        ul, ol { padding-left: 26px; }
+        strong { font-weight: 750; }
+        code { font-family: Consolas, "Cascadia Code", monospace; font-size: .92em; background: #edf2f8; padding: 1px 4px; border-radius: 4px; overflow-wrap: anywhere; }
+        pre { padding: 18px; border: 1px solid var(--line); border-radius: 8px; background: #f5f8fc; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.7; }
+        pre code { padding: 0; background: transparent; font-size: inherit; }
+        .callout { margin: 18px 0; padding: 16px 20px; border-left: 5px solid #2b65b5; background: #edf5ff; border-radius: 0 8px 8px 0; }
+        .callout p:first-child { margin-top: 0; }
+        .callout p:last-child { margin-bottom: 0; }
+        .warning { border-color: #bd6d0e; background: #fff5e4; }
+        .danger { border-color: #ba3535; background: #fff0f0; }
+        .success { border-color: #258156; background: #edf8f1; }
+        .small { font-size: 14px; color: var(--muted); }
+        .table-scroll { max-width: 100%; overflow-x: auto; margin: 16px 0; }
+        table { border-collapse: collapse; width: 100%; min-width: 620px; font-size: 14px; line-height: 1.8; }
+        caption { text-align: left; font-weight: 700; margin-bottom: 8px; color: #163e77; }
+        th, td { padding: 12px; border: 1px solid var(--line); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+        th { background: #edf3fc; font-weight: 700; }
+        tbody tr:nth-child(even) td { background: #fafcff; }
+        .cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin: 20px 0; }
+        .card { padding: 18px; background: #f1f6fd; border: 1px solid #d9e6f8; border-radius: 9px; }
+        .card h3 { margin-top: 0; font-size: 18px; }
+        .diagram { margin: 20px 0; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: #f8fbff; }
+        .diagram figcaption { font-size: 14px; margin-bottom: 12px; font-weight: 700; }
+        .diagram-scroll { overflow-x: auto; }
+        .diagram svg { display: block; width: 100%; min-width: 680px; height: auto; }
+        .steps > li { margin-bottom: 20px; padding-left: 5px; }
+        .steps > li > strong { color: #163e77; }
+        .checklist li::marker { color: #258156; }
+        blockquote { margin: 18px 0; padding: 18px 22px; background: #f1f6fd; border-left: 5px solid #4776b7; }
+        .footer { margin-top: 24px; text-align: center; font-size: 13px; color: var(--muted); }
+        @media (max-width: 980px) {
+            .layout { display: block; max-width: 900px; }
+            .toc { position: static; max-height: none; margin-bottom: 24px; }
+            .toc ol { columns: 2; column-gap: 32px; }
+            .toc li { break-inside: avoid; }
+        }
+        @media (max-width: 600px) {
+            body { font-size: 15px; }
+            .cover { padding: 30px 18px; }
+            .layout { padding: 18px 12px 36px; }
+            section { padding: 20px 16px; }
+            h2 { font-size: 22px; }
+            .cards { grid-template-columns: 1fr; }
+            .toc ol { columns: 1; }
+            pre { padding: 12px; font-size: 12px; }
+        }
+        @media print {
+            @page { size: A4; margin: 15mm; }
+            body { background: #fff; color: #111; font-size: 10pt; line-height: 1.7; }
+            .cover { background: #fff; color: #111; padding: 0 0 18px; border-bottom: 2px solid #333; }
+            h1 { font-size: 24pt; }
+            .eyebrow, .meta { color: #333; }
+            .lead { font-size: 11pt; }
+            .layout { display: block; max-width: none; padding: 18px 0 0; }
+            .toc, .print-button, .skip, .back-top { display: none; }
+            section { padding: 0 0 18px; margin-bottom: 18px; border: 0; border-radius: 0; }
+            h2 { font-size: 16pt; }
+            h3 { font-size: 12pt; }
+            h2, h3, h4, caption { break-after: avoid; }
+            tr, .callout, .card, .diagram { break-inside: avoid; }
+            thead { display: table-header-group; }
+            .table-scroll, .diagram-scroll { overflow: visible; }
+            table { min-width: 0; font-size: 8.5pt; }
+            th, td { padding: 6px; }
+            .diagram svg { min-width: 0; }
+            pre { font-size: 8.5pt; }
+            a { color: #111; }
+            .callout, .card { background: #f5f5f5; }
+        }
+    </style>
+</head>
+<body>
+    <a class="skip" href="#guide">資料の本文へ移動</a>
+    <header class="cover" id="top">
+        <div class="cover-inner">
+            <p class="eyebrow">GrowOne財務会計 カスタマイズ照会システム / CustomizeManager</p>
+            <h1>ADアカウントでログインできる<br>仕組みと導入手順</h1>
+            <p class="lead">「会社のアカウントを入力すると、なぜこのアプリに入れるのか」を、専門用語の説明から実際の処理、導入時に変更したもの、運用上の注意まで順番に解説します。</p>
+            <p class="meta">作成日：2026年12月16日 / 対象：利用者・説明担当者・システム管理者・保守担当者</p>
+            <p class="meta">根拠：現在のリポジトリの実装、AD対応時の導入記録、Microsoft公式資料。設定例にパスワード・セッショントークンは含めていません。</p>
+            <button class="print-button" type="button" onclick="window.print()">印刷・PDFとして保存</button>
+        </div>
+    </header>
+    <div class="layout">
+        <nav class="toc" aria-label="資料の目次">
+            <h2>目次</h2>
+            <ol>
+                <li><a href="#summary">まず結論を理解する</a></li>
+                <li><a href="#terms">専門用語をやさしく理解する</a></li>
+                <li><a href="#before-after">以前と何が変わったのか</a></li>
+                <li><a href="#architecture">全体構成と通信の流れ</a></li>
+                <li><a href="#sequence">ログイン1回の詳しい流れ</a></li>
+                <li><a href="#routing">ADとローカルの振り分け</a></li>
+                <li><a href="#registration">初回の担当者自動登録</a></li>
+                <li><a href="#sessions">ログインの維持と権限</a></li>
+                <li><a href="#files">実装したファイルと工夫</a></li>
+                <li><a href="#settings">AD接続設定の読み方</a></li>
+                <li><a href="#transport">暗号化と現在の注意点</a></li>
+                <li><a href="#history">実際に導入した順序</a></li>
+                <li><a href="#reproduce">別の環境で導入する手順</a></li>
+                <li><a href="#user-steps">利用者のログイン手順</a></li>
+                <li><a href="#operations">管理者の運用と利用停止</a></li>
+                <li><a href="#troubleshooting">ログインできないとき</a></li>
+                <li><a href="#verification">確認方法と受入チェック</a></li>
+                <li><a href="#faq">よくある質問</a></li>
+                <li><a href="#explain">そのまま使える説明例</a></li>
+                <li><a href="#references">根拠資料と読み方</a></li>
+            </ol>
+            <p>初めて読む方は1〜8章、その後に14章がおすすめです。設定・導入を担当する方は9〜13章、運用担当者は15〜17章も確認してください。</p>
+        </nav>
+        <main id="guide">
+            <section id="summary">
+                <h2>1. まず結論を理解する</h2>
+                <div class="callout">
+                    <p><strong>会社のADに「このIDとパスワードは正しいですか」と本人確認を依頼し、成功した人に、このアプリ用の担当者情報とログイン状態を用意するようにしたため、ADアカウントでログインできるようになりました。</strong></p>
+                    <p>ADのユーザーやパスワードをアプリへ丸ごとコピーしたわけではありません。会社が既に管理しているADを、本人確認の相手として使います。</p>
+                </div>
+                <div class="cards">
+                    <div class="card"><h3>本人かどうか</h3><p>会社のADが判定します。本人が入力したADパスワードを、ADへ照合してもらいます。</p></div>
+                    <div class="card"><h3>何を操作できるか</h3><p>アプリの担当者マスタが決めます。初回のADログインでは、担当者を編集者として自動登録します。</p></div>
+                    <div class="card"><h3>ログインを維持する</h3><p>アプリが専用のセッションを発行します。次の画面・APIの利用時は、このセッションを確認します。</p></div>
+                </div>
+                <h3>一言で言うと</h3>
+                <p><strong>「会社の本人確認」と「このアプリの利用許可」をつないだ</strong>、ということです。ID・パスワードが正しいだけで、管理者権限を与える仕組みではありません。</p>
+                <h3>この資料で説明する方式</h3>
+                <ul>
+                    <li>対象は社内の<strong>Active Directory Domain Services（AD DS）</strong>です。</li>
+                    <li>アプリのサーバーから、<strong>LDAPという通信方式でADに接続</strong>します。</li>
+                    <li>本人のログオンIDとパスワードで接続する「本人バインド方式」です。検索専用アカウントのパスワードは設定しません。</li>
+                    <li>Microsoft Entra ID、Microsoftアカウントの外部ログイン、OAuth、SAML、Windowsの統合認証を追加したわけではありません。</li>
+                    <li>Windowsへログイン済みなら無操作で入れる「自動SSO」ではありません。現在はアプリのログイン画面でID・パスワードを入力します。</li>
+                </ul>
+                <div class="callout danger">
+                    <p><strong>最初に知っておいてほしい重要な注意点</strong></p>
+                    <p>既存の導入記録では、実ログインと本番反映を確認したAD通信は、明示承認された<strong>暗号化しないLDAP・389番ポート</strong>です。ブラウザー側の公開URLもHTTPです。LDAPS／StartTLSに対応する実装はありますが、<strong>これらの実環境での接続成功は未確認</strong>と記録されています。</p>
+                    <p>「ADでログインできる」ことと「すべての通信が暗号化されている」ことは別です。詳しくは<a href="#transport">11章</a>で説明します。</p>
+                </div>
+                <p class="small">この資料の作成に当たり、新たな本番ADへの接続、本人のパスワード入力、DB移行、本番更新は行っていません。過去の確認結果と、現在のコードから読み取れる仕様を区別して記載しています。</p>
+            </section>
+
+            <section id="terms">
+                <h2>2. 専門用語をやさしく理解する</h2>
+                <p>最初からすべて覚える必要はありません。まず「AD＝会社の本人確認先」「担当者マスタ＝アプリの利用者台帳」「セッション＝ログイン済みを示す一時的な通行証」と捉えてください。</p>
+                <div class="table-scroll">
+                    <table>
+                        <caption>この資料で使う用語</caption>
+                        <thead><tr><th scope="col">用語</th><th scope="col">やさしい説明</th><th scope="col">このアプリでの意味</th></tr></thead>
+                        <tbody>
+                            <tr><th scope="row">AD / AD DS</th><td>会社のユーザー、コンピューターなどをまとめて管理する仕組み。</td><td>会社のアカウントで本人確認をしてもらう相手です。</td></tr>
+                            <tr><th scope="row">ドメイン</th><td>同じユーザー管理の仕組みを利用する組織上のまとまり。</td><td>どこの会社・組織のユーザーとして認証するかを指定します。</td></tr>
+                            <tr><th scope="row">ドメインコントローラー（DC）</th><td>ADの情報を管理し、認証などに応答するサーバー。</td><td>AD接続URLで指定するサーバーです。アプリのサーバーとは別の役割です。</td></tr>
+                            <tr><th scope="row">LDAP</th><td>ユーザーなどのディレクトリ情報を問い合わせるための通信ルール。</td><td>本人の認証と、ログオンID・表示名・メールの取得に使います。</td></tr>
+                            <tr><th scope="row">バインド（Bind）</th><td>「このユーザーとして接続したい」とID・パスワードを提示する操作。</td><td>ADが本人の資格情報を受け入れるか確認します。パスワードを検索する操作ではありません。</td></tr>
+                            <tr><th scope="row">sAMAccountName</th><td>ADが持つWindowsのログオン名の属性。例：<code>taro.yamada</code>。</td><td>画面に入力するADログオンID、検索条件、担当者のログオンIDに使います。</td></tr>
+                            <tr><th scope="row">NetBIOSドメイン名</th><td><code>EXAMPLE\ユーザー名</code>の左側に使う短いWindowsドメイン名。</td><td><code>CUSTOMIZE_MANAGER_AD_DOMAIN</code>に設定します。DNS名とは別です。</td></tr>
+                            <tr><th scope="row">UPN</th><td><code>taro.yamada@example.test</code>のような形式のADユーザー名。メールアドレスと同じとは限りません。</td><td>現在のADログインではUPNを入力しません。ドメインなしのsAMAccountNameを使います。</td></tr>
+                            <tr><th scope="row">DN</th><td>ディレクトリ内の位置を表す名前。フォルダーの住所に似ています。</td><td><code>CN=山田太郎,OU=Users,DC=example,DC=test</code>のように位置を表します。</td></tr>
+                            <tr><th scope="row">Base DN</th><td>検索を開始する位置。検索する「棚」の指定です。</td><td>設定された位置とその下から、同じログオンIDのユーザーを探します。</td></tr>
+                            <tr><th scope="row">TLS / LDAPS / StartTLS</th><td>通信内容を暗号化し、接続先の証明書も確認するための仕組み。</td><td>LDAPSは最初からTLS、StartTLSはLDAP接続をTLSへ切り替えてから認証します。</td></tr>
+                            <tr><th scope="row">担当者マスタ</th><td>このアプリの利用者台帳。</td><td>担当者コード、ログオンID、氏名、認証元、権限、利用状態、有効期間などを保存します。</td></tr>
+                            <tr><th scope="row">認証</th><td>「あなたは本当にその人ですか」を確認すること。</td><td>ADアカウントならAD、ローカルアカウントならアプリがパスワードを確認します。</td></tr>
+                            <tr><th scope="row">認可 / 権限</th><td>「その人は何をしてよいですか」を決めること。</td><td>管理者・編集者・閲覧者というアプリ内の役割で操作を制限します。</td></tr>
+                            <tr><th scope="row">セッション / Cookie</th><td>セッションは一時的な通行証の管理、Cookieはブラウザーがその番号を持ち運ぶ仕組み。</td><td>アプリ専用の乱数トークンでログイン状態を維持します。ADパスワードそのものではありません。</td></tr>
+                            <tr><th scope="row">ハッシュ</th><td>元の値から計算する、照合用の値。元の値を表示するための保存方法ではありません。</td><td>ローカルのパスワードはscrypt、セッショントークンはSHA-256でハッシュ化します。ADパスワードのハッシュは保存しません。</td></tr>
+                            <tr><th scope="row">API / Route Handler</th><td>画面からサーバーへ処理を依頼する窓口。</td><td><code>POST /api/auth/login</code>など。Next.jsのサーバー側TypeScriptが処理します。</td></tr>
+                            <tr><th scope="row">トランザクション</th><td>一連のDB更新を「全部成功」か「全部取り消し」にまとめる仕組み。</td><td>担当者登録とセッション発行の途中失敗で、不完全な登録が残ることを防ぎます。</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+                <h3>認証と権限の違いを、受付にたとえると</h3>
+                <p>会社の社員証を受付で確認するのが<strong>認証</strong>です。確認後に「資料閲覧だけ」「資料編集も可」「利用者の管理も可」のどの入館証を渡すか決めるのが<strong>認可</strong>です。社員であることが確認できても、すべての部屋に入れるわけではありません。</p>
+            </section>
+
+            <section id="before-after">
+                <h2>3. 以前と何が変わったのか</h2>
+                <div class="table-scroll">
+                    <table>
+                        <caption>AD対応による変更</caption>
+                        <thead><tr><th scope="col">観点</th><th scope="col">従来のローカル認証</th><th scope="col">追加したAD認証</th></tr></thead>
+                        <tbody>
+                            <tr><th scope="row">本人確認先</th><td>アプリの担当者マスタにあるパスワードハッシュ。</td><td>会社のAD。本人のID・パスワードでバインドします。</td></tr>
+                            <tr><th scope="row">利用者の準備</th><td>管理者が担当者と初期パスワードを登録します。</td><td>未登録のADユーザーは初回の認証成功時に自動登録します。</td></tr>
+                            <tr><th scope="row">パスワードの保管</th><td>アプリDBにscryptハッシュを保存します。</td><td>アプリDBにはパスワードもそのハッシュも保存しません。</td></tr>
+                            <tr><th scope="row">初回の役割</th><td>管理者が登録時に指定します。</td><td><code>editor</code>（編集者）です。ADのグループから決める方式ではありません。</td></tr>
+                            <tr><th scope="row">ログイン画面</th><td>ID・パスワード入力。</td><td>同じ画面・同じログインボタンを使います。</td></tr>
+                            <tr><th scope="row">ログイン後</th><td>アプリのセッションと権限制御。</td><td>同じセッションと権限制御を使います。</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+                <h3>実現に必要だった主な変更は4つです</h3>
+                <ol>
+                    <li><strong>ADへ問い合わせるサーバー処理を追加。</strong><code>ldapts</code>というNode.js向けライブラリを使いました。</li>
+                    <li><strong>担当者に認証元を持たせる。</strong><code>auth_provider</code>で<code>local</code>と<code>ad</code>を区別しました。</li>
+                    <li><strong>ログイン処理を振り分ける。</strong>既存のローカル担当者は従来方式、それ以外はAD認証に進むようにしました。</li>
+                    <li><strong>初回のADユーザーを登録し、既存のセッション処理へつなぐ。</strong>新しい認証方法のために、画面・権限・履歴を別々に作り直したわけではありません。</li>
+                </ol>
+                <h3>変更しなかったもの</h3>
+                <ul>
+                    <li>AD自体のアカウント設定や、Redmine側の設定を、このアプリから変更していません。</li>
+                    <li>既存のローカル担当者を、自動でAD担当者へ変換していません。</li>
+                    <li>既存のDB接続設定、他のIISサイト、他のサービスは導入記録上、変更していません。</li>
+                    <li>既存の担当者コード、管理者権限、ローカルパスワードは保持しています。承認された管理者のID変更は、DB移行SQLとは別の操作です。</li>
+                </ul>
+                <p>未実装だったMicrosoftアカウント用ボタンとAPIは削除しました。これはMicrosoftの外部認証を完成させたのではなく、<strong>使用する方式を社内ADのLDAP認証に統一した</strong>ということです。</p>
+            </section>
+
+            <section id="architecture">
+                <h2>4. 全体構成と通信の流れ</h2>
+                <figure class="diagram">
+                    <figcaption>図1：本人確認はAD、アプリの利用者・権限・ログイン状態は既存DBで管理します</figcaption>
+                    <div class="diagram-scroll">
+                        <svg viewBox="0 0 1080 470" role="img" aria-labelledby="architecture-title architecture-description" xmlns="http://www.w3.org/2000/svg">
+                            <title id="architecture-title">ブラウザー、アプリ、AD、PostgreSQLの関係</title>
+                            <desc id="architecture-description">ブラウザーからIIS経由でNext.jsのアプリへログオンIDとパスワードを送信します。アプリはLDAP、LDAPSまたはStartTLSでADに本人確認とユーザー検索を依頼し、PostgreSQLに担当者とセッションを保存します。ADパスワードはDBへ保存しません。</desc>
+                            <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#37649a"/></marker></defs>
+                            <rect x="20" y="95" width="240" height="165" rx="12" fill="#e9f2ff" stroke="#7398c9" stroke-width="2"/>
+                            <rect x="390" y="95" width="290" height="165" rx="12" fill="#e9f2ff" stroke="#7398c9" stroke-width="2"/>
+                            <rect x="840" y="95" width="220" height="165" rx="12" fill="#edf8f1" stroke="#75a78c" stroke-width="2"/>
+                            <rect x="395" y="345" width="280" height="110" rx="12" fill="#fff6e7" stroke="#bfa273" stroke-width="2"/>
+                            <g fill="#192b43" text-anchor="middle" font-family="Segoe UI, Meiryo, sans-serif">
+                                <text x="140" y="130" font-size="23" font-weight="700">利用者のブラウザー</text>
+                                <text x="140" y="174" font-size="18">ID・パスワードを入力</text>
+                                <text x="140" y="207" font-size="18">Cookieでログインを維持</text>
+                                <text x="535" y="130" font-size="23" font-weight="700">アプリのサーバー</text>
+                                <text x="535" y="174" font-size="19">IIS → Next.js / Node.js</text>
+                                <text x="535" y="207" font-size="18">認証・登録・権限を処理</text>
+                                <text x="535" y="238" font-size="16">Nodeは127.0.0.1:3001</text>
+                                <text x="950" y="130" font-size="23" font-weight="700">会社のAD</text>
+                                <text x="950" y="174" font-size="18">本人かどうかを判定</text>
+                                <text x="950" y="207" font-size="18">ログオンID・氏名・メール</text>
+                                <text x="535" y="376" font-size="21" font-weight="700">PostgreSQL（既存DB）</text>
+                                <text x="535" y="408" font-size="18">担当者・権限・セッション</text>
+                                <text x="535" y="437" font-size="17">ADパスワードは保存しない</text>
+                                <text x="325" y="120" font-size="17">HTTP / HTTPS</text>
+                                <text x="760" y="112" font-size="17">LDAP / LDAPS</text>
+                                <text x="760" y="138" font-size="17">またはStartTLS</text>
+                                <text x="670" y="311" font-size="17">既存のDB接続</text>
+                            </g>
+                            <g stroke="#37649a" stroke-width="3" fill="none" marker-end="url(#arrow)">
+                                <path d="M 268 174 H 380"/>
+                                <path d="M 688 174 H 830"/>
+                                <path d="M 535 268 V 335"/>
+                            </g>
+                        </svg>
+                    </div>
+                </figure>
+                <h3>画面はADに直接つながりません</h3>
+                <p>ブラウザーは、アプリの<code>/api/auth/login</code>へ入力を送ります。その後のAD通信は、<strong>アプリが動いているサーバーから</strong>行います。そのため、ADへの名前解決・ネットワーク接続・証明書の信頼設定は、利用者PCだけでなくアプリサーバー側で成立している必要があります。</p>
+                <h3>IISとNode.jsの役割</h3>
+                <p>IISは社内向けの公開入口です。既存の配置では、IISから同じサーバー上の<code>127.0.0.1:3001</code>で待つNode.jsへ転送します。認証の実体はNext.jsのRoute Handlerです。<strong>IISのWindows認証を有効にしたからADログインができた、という構成ではありません。</strong></p>
+                <p>このログイン経路では、リポジトリ内のPythonバックエンドを呼び出して認証する方式でもありません。AD処理はフロントエンド配下にありますが、<code>.server.ts</code>やRoute Handlerはブラウザーではなくサーバーで動きます。</p>
+                <h3>ADとDBに別の仕事を頼んでいます</h3>
+                <ul>
+                    <li><strong>AD：</strong>本人のID・パスワードを認証し、その本人の情報を検索します。</li>
+                    <li><strong>DB：</strong>アプリの担当者、操作権限、利用停止、有効期間、セッション、更新履歴を管理します。</li>
+                    <li><strong>アプリ：</strong>両方の結果を組み合わせ、「ログイン可否」と「許可する操作」を決めます。</li>
+                </ul>
+            </section>
+
+            <section id="sequence">
+                <h2>5. ログイン1回の詳しい流れ</h2>
+                <p>ここでは、まだアプリに登録されていないADユーザーが、例として<code>taro.yamada</code>というIDで初めてログインする場合を説明します。氏名・IDは説明用の架空の例です。</p>
+                <ol class="steps">
+                    <li><strong>利用者がID・パスワードを入力する。</strong><p>ログオンIDにはドメインを付けません。画面はIDとパスワードをJSONにまとめ、<code>POST /api/auth/login</code>へ送ります。管理者権限を指定する入力欄はなく、APIも利用者が送る<code>role</code>などを受け入れません。</p></li>
+                    <li><strong>サーバーが送信方法と入力形式を確認する。</strong><p>JSONか、送信元Originが許可されたものか、入力サイズ・文字数・形式が正しいかを検査します。本番は原則HTTPSが必要です。HTTPを利用する場合は、サーバー側で明示的に許可する必要があります。</p><p>IDは前後の空白を取り除き、小文字にそろえます。パスワードは共通の形式・長さチェックを行いますが、<strong>ADへ渡す値は入力された文字列のまま</strong>です。前後のスペースやUnicodeの表現を勝手に変えてADへ送ることはありません。</p></li>
+                    <li><strong>DBで同じログオンIDの担当者を探す。</strong><p>大文字小文字を区別せず確認します。既存のローカル担当者なら従来方式へ進みます。登録済みAD担当者ならアプリ側の無効・期間外・ログイン停止を先に確認します。未登録ならAD認証へ進みます。</p></li>
+                    <li><strong>AD接続先・ドメイン・検索範囲を読む。</strong><p><code>CUSTOMIZE_MANAGER_AD_URL</code>、<code>CUSTOMIZE_MANAGER_AD_DOMAIN</code>、<code>CUSTOMIZE_MANAGER_AD_BASE_DN</code>をサーバー設定から読みます。未設定・不正なら、成功扱いにはせず設定エラーを返します。</p></li>
+                    <li><strong>指定した方式でADへ接続する。</strong><p>LDAPSなら初めからTLS接続、通常のLDAP URLならStartTLSで暗号化を開始してから認証します。暗号化しないLDAPは、専用の許可フラグを明示した場合だけです。証明書の確認に失敗した場合、勝手に平文へ切り替えません。</p></li>
+                    <li><strong>本人としてバインドする。</strong><p>例えば短いドメイン名が<code>EXAMPLE</code>なら、アプリは<code>EXAMPLE\taro.yamada</code>と本人が入力したパスワードをADへ提示します。ADが受け入れれば、この資格情報での認証に成功したことになります。</p><p>検索用の別ユーザーでログインしてからパスワードを読む処理ではありません。アプリはADから本人のパスワードを取得しません。</p></li>
+                    <li><strong>認証した本人のAD情報を検索する。</strong><p>バインドした本人の接続を使い、設定されたBase DNとその下を検索します。「personであり、userであり、sAMAccountNameが入力IDと同じ」という条件です。取得するのは<code>sAMAccountName</code>、<code>displayName</code>、<code>mail</code>です。</p><pre><code>(&amp;(objectCategory=person)(objectClass=user)(sAMAccountName=taro.yamada))</code></pre><p>検索結果がちょうど1人で、そのログオンIDが入力IDと一致することを確認します。0人・別IDなら認証失敗、複数人や不正な属性形式ならサービスエラーです。<strong>接続が成功しただけで、無条件に利用を許可しません。</strong></p></li>
+                    <li><strong>初回ならアプリの担当者を自動登録する。</strong><p>有効なローカル管理者が存在することを確認した上で、担当者コードを10桁で自動採番し、本人のID・氏名・メールを登録します。役割は編集者、認証元はADです。ADパスワードの保存項目は<code>NULL</code>、初期パスワード変更要求は<code>false</code>です。</p><p>同時ログインで二重登録にならないよう、既存の担当者管理用DBロックと、再度の重複確認を使います。AD接続は処理の終了時に解除します。</p></li>
+                    <li><strong>アプリ用のセッションを発行する。</strong><p>32バイトの安全な乱数からトークンを作り、DBにはそのSHA-256ハッシュと担当者コード・認証バージョン・期限を保存します。利用者のブラウザーには<code>customize_session</code>というCookieで、トークンを渡します。期限は発行から最大8時間です。</p><p>最終的なDB状態は担当者登録とセッション発行を同じトランザクションで確定します。途中でDB処理が失敗すると、不完全な登録やセッションを残さず取り消します。</p></li>
+                    <li><strong>画面がログイン済みになる。</strong><p>APIから氏名・担当者コード・権限・認証元などを受け取り、メニューを表示します。入力したパスワードは画面の状態から消します。「ユーザIDを保存する」が選ばれている場合に保存するのはIDだけです。</p></li>
+                    <li><strong>画面・データAPIを使うたびにアプリのセッションを確認する。</strong><p>ブラウザーはCookieをアプリに送ります。サーバーはDBでセッション期限、担当者の状態・有効期間、認証バージョン、操作権限を検証します。<strong>データAPIを使うたびにADへパスワードを送り直す方式ではありません。</strong></p></li>
+                </ol>
+                <div class="callout">
+                    <p><strong>流れの要約：</strong>画面で入力 → アプリがADへ本人確認 → 同じ本人を検索 → 初回は担当者登録 → アプリのセッション発行 → 権限に応じた操作。</p>
+                </div>
+            </section>
+
+            <section id="routing">
+                <h2>6. ADとローカルの振り分け</h2>
+                <p>ログインボタンは1つですが、サーバーが担当者の登録状態を見て認証方法を決めています。利用者が画面で「AD」「ローカル」を切り替える方式ではありません。</p>
+                <pre><code>入力したログオンIDの担当者が登録済みか？
+  ├─ 登録済み・認証元がlocal
+  │    → アプリの保存済みパスワードハッシュで確認
+  │    → 不一致でもADには切り替えない
+  │
+  ├─ 登録済み・認証元がad
+  │    → アプリ側で無効・期間外・停止中なら拒否
+  │    → 利用可能なら毎回ADで本人認証
+  │    → 既存の権限・担当者情報を使う
+  │
+  └─ 未登録
+       → ADで本人認証と本人情報の検索
+       → 成功すれば編集者として自動登録
+       → 失敗すれば登録もログインも行わない
+
+どの認証方法でも、成功後のセッション・権限制御は共通</code></pre>
+                <p class="small">上図は理解のための要約です。実装上の分岐は<code>attemptLogin</code>にあります。</p>
+                <h3>なぜローカル認証に失敗してもADへ切り替えないのか</h3>
+                <p>例えばアプリに「管理者のローカルID」があり、ADにも偶然同じIDがあるとします。ローカルのパスワードが違うからといってADで試し、その結果で既存の管理者として扱うと、<strong>別の認証元の人が管理者の権限を引き継ぐ</strong>おそれがあります。</p>
+                <p>そのため、既存のローカルIDはローカルとして守ります。ADで使いたいIDと重複している場合は、管理者が本人・権限・履歴への影響を確認し、承認された移行方法でIDを分ける必要があります。</p>
+                <div class="table-scroll">
+                    <table>
+                        <caption>代表的なケース</caption>
+                        <thead><tr><th scope="col">状態</th><th scope="col">結果</th></tr></thead>
+                        <tbody>
+                            <tr><th scope="row">登録済みローカルID＋正しいアプリ用パスワード</th><td>従来どおりログインします。ADへの接続は不要です。</td></tr>
+                            <tr><th scope="row">登録済みローカルID＋ADのパスワード</th><td>ローカルのパスワードに一致しなければ失敗します。ADへのフォールバックはしません。</td></tr>
+                            <tr><th scope="row">未登録ID＋正しいAD認証・検索結果</th><td>有効なローカル管理者がいれば編集者を自動登録してログインします。</td></tr>
+                            <tr><th scope="row">登録済みAD担当者がアプリで無効・期間外・停止中</th><td>ADのパスワードが正しくても拒否します。自動復活・再登録はしません。</td></tr>
+                            <tr><th scope="row">ADの接続・TLS・検索が障害</th><td>エラーを明示します。AD担当者をローカル方式へ切り替えません。</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <section id="registration">
+                <h2>7. 初回の担当者自動登録</h2>
+                <h3>ADにはいるのに、なぜアプリにも担当者を作るのか</h3>
+                <p>ADだけでは、このアプリで「編集者なのか管理者なのか」「利用停止中か」「どの担当者コードで更新履歴を記録するか」は決まりません。そのため、ADで本人確認できた人に対して、<strong>アプリ内の利用者台帳を作る</strong>必要があります。これはADユーザーを新しく作成する操作ではありません。</p>
+                <div class="table-scroll">
+                    <table>
+                        <caption>初回ADログインで登録する主な項目</caption>
+                        <thead><tr><th scope="col">アプリDBの項目</th><th scope="col">登録する値</th><th scope="col">意味</th></tr></thead>
+                        <tbody>
+                            <tr><th scope="row"><code>tanto_code</code></th><td>既存の方式で10桁自動採番。</td><td>更新者・履歴の識別に使うアプリ固有のコード。</td></tr>
+                            <tr><th scope="row"><code>logon_id</code></th><td>ADの<code>sAMAccountName</code>を小文字化。</td><td>次回のログイン時に同じ担当者を見つけるID。</td></tr>
+                            <tr><th scope="row"><code>tanto_name</code></th><td>ADの<code>displayName</code>。未設定・空ならログオンID。</td><td>画面表示する氏名。</td></tr>
+                            <tr><th scope="row"><code>mail_address</code></th><td>ADの<code>mail</code>。未設定・空なら<code>NULL</code>。</td><td>担当者のメール情報。メール送信機能を追加したという意味ではありません。</td></tr>
+                            <tr><th scope="row"><code>auth_provider</code></th><td><code>ad</code></td><td>次回もAD認証を行うことを示します。</td></tr>
+                            <tr><th scope="row"><code>role</code></th><td><code>editor</code></td><td>初回は編集者。管理者ではありません。</td></tr>
+                            <tr><th scope="row"><code>password_hash</code></th><td><code>NULL</code></td><td>ADパスワードもそのハッシュも保存しません。</td></tr>
+                            <tr><th scope="row"><code>password_change_required</code></th><td><code>false</code></td><td>アプリの初期パスワード変更画面へ進ませません。</td></tr>
+                            <tr><th scope="row"><code>valid_from / valid_until</code></th><td>DBの当日 / 終了日なし。</td><td>アプリの有効期間。後から管理者が変更できます。</td></tr>
+                            <tr><th scope="row"><code>del_flg</code></th><td><code>0</code>（有効）</td><td>初回登録時の利用状態。</td></tr>
+                            <tr><th scope="row">カナ・連絡先・備考</th><td><code>NULL</code></td><td>今回のAD検索で取得しない項目は推測して埋めません。</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+                <h3>10桁の担当者コードはADの社員番号ではありません</h3>
+                <p><code>0000000000</code>から<code>9999999999</code>の範囲で、未使用の最小値を使います。既存のコードは、無効・期限切れの担当者の分も含めて避けます。数字の前の0もコードの一部です。氏名やADのIDから勝手に社員番号を推測しているわけではありません。</p>
+                <h3>再ログインで自動登録をやり直さない</h3>
+                <p>既にAD担当者がある場合は、その行を使います。管理者が後から閲覧者・管理者などへ変更した役割は保持します。毎回編集者へ戻すことはありません。</p>
+                <p>また、現在の実装ではADの表示名・メールの変更を、再ログインのたびに既存担当者へ上書きする処理はありません。初回に取得するプロフィールと、その後のアプリ側の保守は分けて考えてください。</p>
+                <h3>ローカル管理者を最低1人残す理由</h3>
+                <p>AD接続に問題が起きても、アプリの担当者・権限を保守できるようにするためです。自動登録時には有効なローカル管理者が必要です。画面から最後の有効なローカル管理者を無効化・権限変更・期間外にする操作も拒否します。ただし有効期間の経過などもあるため、管理者の状態は継続して確認してください。</p>
+                <div class="callout warning">
+                    <p><strong>現在の利用者受け入れ方針：</strong>設定した検索範囲で本人認証・検索に成功した未登録ADユーザーを、編集者として自動登録します。ADグループによる利用者限定、事前申請の承認待ち、初回閲覧者への変更などは実装されていません。</p>
+                    <p>「ADアカウントを持つ人に編集を許してよいか」は運用上の判断が必要です。グループ限定などが必要な場合は、AD対応済みだから自動で実現していると考えず、別の要件として検討してください。</p>
+                </div>
+            </section>
+
+            <section id="sessions">
+                <h2>8. ログインの維持と権限</h2>
+                <h3>セッションはアプリが発行する一時的な通行証</h3>
+                <p>AD認証に成功した後は、ADのパスワードの代わりにアプリ専用の乱数トークンを使います。ブラウザーはCookieでトークンを保持し、DBはそのハッシュを保存します。DBにCookieの生の値を保存しているわけではありません。</p>
+                <ul>
+                    <li><strong>有効期限：</strong>発行から最大8時間。操作するたびに8時間延長する「無操作時間」の期限ではありません。</li>
+                    <li><strong>HttpOnly：</strong>通常のページJavaScriptからCookieの値を読み取れないようにします。これだけで全種類の攻撃が防げるという意味ではありません。</li>
+                    <li><strong>SameSite=Lax：</strong>別サイトからの送信を制限するCookie属性です。更新APIのOrigin検査も別途行います。</li>
+                    <li><strong>Secure：</strong>本番は原則、HTTPSでだけCookieを送ります。承認されたHTTP運用ではSecureだけを外し、他の認証・権限制御は維持します。</li>
+                    <li><strong>毎回の検証：</strong>セッション期限、担当者の有効状態・有効期間、<code>auth_version</code>の一致、要求する操作の権限をDBで確認します。</li>
+                </ul>
+                <h3>アプリで何ができるか</h3>
+                <div class="table-scroll">
+                    <table>
+                        <caption>AD・ローカル共通の役割</caption>
+                        <thead><tr><th scope="col">役割</th><th scope="col">照会・履歴・CSV</th><th scope="col">法人情報追加・許可項目の編集</th><th scope="col">区分・担当者マスタ</th></tr></thead>
+                        <tbody>
+                            <tr><th scope="row">管理者（admin）</th><td>可</td><td>可</td><td>可</td></tr>
+                            <tr><th scope="row">編集者（editor）</th><td>可</td><td>可</td><td>不可</td></tr>
+                            <tr><th scope="row">閲覧者（viewer）</th><td>可</td><td>不可</td><td>不可</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+                <p>編集者でも、すべてのDB項目を変更できるわけではありません。区分マスターの編集可否など、既存の項目制御が働きます。画面のボタンを無効にするだけでなく、<strong>サーバーのAPIでも権限を確認</strong>するため、画面を通さずAPIを呼んでも権限不足は拒否されます。</p>
+                <h3>ログアウトするとどうなるか</h3>
+                <p><code>POST /api/auth/logout</code>で現在のセッションをDBから削除し、Cookieを失効させます。画面もログイン画面に戻ります。これはADユーザーを削除したり、Windowsからサインアウトしたりする操作ではありません。他のブラウザーで発行した別セッションまで、一律に消す操作でもありません。</p>
+                <p>今回の画面修正では、左メニューを画面高に合わせ、本文をスクロールしてもログアウトを表示し続けるようにしています。高さが足りない場合はメニュー項目部分だけをスクロールします。幅850px以下では上部メニューを固定し、ログアウトを残して項目部分だけ横スクロールします。<strong>認証処理やログアウトの意味は変更していません。</strong></p>
+                <h3>権限・利用状態を変更した場合</h3>
+                <p>担当者の権限、状態、有効期間、ログオンIDを変更すると、認証バージョンを進め、対象担当者の全セッションを失効させます。ローカルパスワードの変更・再設定も全セッションを失効させます。次回のAPI利用では再ログインが必要になります。</p>
+                <div class="callout warning">
+                    <p><strong>ADの変更は、アプリの既存セッションに即時同期されません。</strong></p>
+                    <p>ADでアカウントを無効化したりパスワードを変更したりしても、既に発行されたアプリのセッションを即時失効させる仕組みはありません。緊急の利用停止では、AD側の操作に加えて、アプリの担当者マスタも無効化してください。</p>
+                </div>
+            </section>
+
+            <section id="files">
+                <h2>9. 実装したファイルと工夫</h2>
+                <p>専門的な章ですが、「どの部品を追加したから実現できたのか」を説明するための根拠です。すべてのコードを理解しなくても、各部品の役割を押さえれば十分です。</p>
+                <div class="table-scroll">
+                    <table>
+                        <caption>AD対応の主な実装箇所</caption>
+                        <thead><tr><th scope="col">ファイル</th><th scope="col">役割・変更</th></tr></thead>
+                        <tbody>
+                            <tr><th scope="row"><a href="frontend/app/lib/ad.server.ts">ad.server.ts</a></th><td>追加したAD通信の中心。設定検証、TLS、本人バインド、本人検索、属性検証、接続解除を行う<code>authenticateAd</code>を持ちます。</td></tr>
+                            <tr><th scope="row"><a href="frontend/app/lib/auth.server.ts">auth.server.ts</a></th><td><code>attemptLogin</code>でローカル／ADを振り分け、自動登録後に既存のセッション処理へつなぎます。<code>requireSession</code>で保護APIのログイン状態・権限を検証します。</td></tr>
+                            <tr><th scope="row"><a href="frontend/app/lib/staff-db.server.ts">staff-db.server.ts</a></th><td><code>registerAdStaff</code>を追加。既存の管理ロック、コード採番、担当者登録、変更履歴を再利用します。ADのパスワード操作・ID変更を拒否します。</td></tr>
+                            <tr><th scope="row"><a href="frontend/app/lib/staff.ts">staff.ts</a></th><td><code>AuthProvider</code>に<code>local / ad</code>を定義。セッション・担当者の型、表示名称、ログイン入力の検証を管理します。</td></tr>
+                            <tr><th scope="row"><a href="database/20261215_add_ad_authentication.sql">20261215_add_ad_authentication.sql</a></th><td>既存の担当者テーブルへ認証元を追加し、AD担当者はパスワードハッシュを保存しないというDB制約を追加します。</td></tr>
+                            <tr><th scope="row"><a href="frontend/package.json">package.json</a></th><td>AD通信ライブラリ<code>ldapts</code>を追加。依存宣言は<code>^9.3.6</code>で、解決される版はロックファイルで管理します。</td></tr>
+                            <tr><th scope="row"><a href="frontend/app/api/auth/login/route.ts">ログインAPI</a>・<a href="frontend/app/lib/api.server.ts">api.server.ts</a></th><td>既存のログイン窓口を使い、入力・Origin・通信方式の検証、Cookie設定、認証・設定エラーの応答を行います。</td></tr>
+                            <tr><th scope="row"><a href="frontend/app/components/login-form.tsx">login-form.tsx</a></th><td>ログインボタンを1つにし、ドメインなしのADログオンIDと従来のローカルログインを案内します。保存対象はIDのみです。</td></tr>
+                            <tr><th scope="row"><a href="frontend/app/components/staff-maintenance.tsx">staff-maintenance.tsx</a>・<a href="frontend/app/page.tsx">page.tsx</a></th><td>認証元を表示し、AD担当者のアプリ内パスワード操作を提供しないようにします。</td></tr>
+                            <tr><th scope="row"><a href="frontend/app/lib/password.server.ts">password.server.ts</a></th><td>既存のscryptハッシュ、乱数セッショントークン、SHA-256によるセッション照合を再利用します。</td></tr>
+                            <tr><th scope="row"><a href="frontend/tests/authentication.test.mts">authentication.test.mts</a>・<a href="frontend/tests/auth-http.test.mts">auth-http.test.mts</a></th><td>AD通信の分岐・本人照合・エラー・TLS、既存認証・セッション・権限などの回帰確認を行います。</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+                <h3>DB移行で守ったルール</h3>
+                <p>SQLは<code>m_tanto.auth_provider</code>を、既存行が<code>local</code>になる既定値付きで追加します。<code>password_hash</code>のNOT NULL制約を外すだけでなく、次の組み合わせをCHECK制約で強制します。</p>
+                <pre><code>ローカル担当者：
+  auth_provider = 'local'
+  password_hash は NULL ではない
+
+AD担当者：
+  auth_provider = 'ad'
+  password_hash は NULL
+  password_change_required は false</code></pre>
+                <p>このため、アプリの表示だけで「保存していない」と言うのではなく、<strong>DB側にもADパスワードのハッシュを持たせない制約</strong>があります。移行はトランザクション内で行い、ロック待ちは5秒です。このSQL自体は既存の担当者・権限・パスワード・セッションを置き換えません。</p>
+                <h3>LDAPの検索条件を安全に組み立てる</h3>
+                <p>入力をそのままLDAPフィルター文字列へ連結するのではなく、<code>AndFilter</code>・<code>EqualityFilter</code>を使います。加えてAD IDは1〜30文字の半角英数字・<code>_ . -</code>に制限し、検索結果のIDも再照合します。取得する属性を必要最小限にし、検索件数を2件までに制限して複数一致を検出します。</p>
+                <h3>TLSオプションの渡し先も分けています</h3>
+                <p>使用するライブラリでは、Client作成時のTLSオプションが最初からのTLS接続を有効にします。そのため、Client初期化時にTLSオプションを渡すのはLDAPSの場合だけです。LDAP＋StartTLSでは、Client作成後に<code>client.startTLS(...)</code>を実行してからバインドします。</p>
+                <p>テストでは、LDAP／StartTLS接続の最初のパケットが、意図しないTLS開始ではなくLDAPのパケットであることも確認する構成です。StartTLS失敗後に本人のパスワードを送らないことも検証します。</p>
+                <h3>失敗を成功扱いにしない</h3>
+                <p>設定不足、通信・証明書・検索・接続解除の障害は明示的なエラーにします。AD認証を自動再試行したり、別方式へ黙って切り替えたりしません。サーバーログには処理段階とエラー種別を記録し、本人のパスワードやADの詳細エラー全文をそのまま利用者に返す方式にはしていません。</p>
+            </section>
+
+            <section id="settings">
+                <h2>10. AD接続設定の読み方</h2>
+                <p>サーバーは「どのADへ、どのドメインのユーザーとして、どこから検索するか」を知らなければ認証できません。基本設定は次の3項目です。</p>
+                <div class="table-scroll">
+                    <table>
+                        <caption>必須設定</caption>
+                        <thead><tr><th scope="col">設定名</th><th scope="col">指定するもの</th><th scope="col">間違いやすい点</th></tr></thead>
+                        <tbody>
+                            <tr><th scope="row"><code>CUSTOMIZE_MANAGER_AD_URL</code></th><td>ADのサーバー名と通信方式・ポート。</td><td>アプリの公開URLやRedmineのURLではありません。<code>ldap://</code>または<code>ldaps://</code>です。ユーザー名・パスワードをURLへ埋め込みません。</td></tr>
+                            <tr><th scope="row"><code>CUSTOMIZE_MANAGER_AD_DOMAIN</code></th><td>Windowsの短いNetBIOSドメイン名。</td><td>DNSの完全名やメールのドメインではありません。アプリが<code>ドメイン\ログオンID</code>を組み立てます。</td></tr>
+                            <tr><th scope="row"><code>CUSTOMIZE_MANAGER_AD_BASE_DN</code></th><td>ADの検索を始める位置。</td><td>URLでもファイルパスでもありません。対象ユーザーがこの位置とその下に存在し、本人に必要な読み取り権限があることを確認します。</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+                <h3>既存手順書にある暗号化接続の設定例</h3>
+                <pre><code>CUSTOMIZE_MANAGER_AD_URL=ldaps://AD6.nisseicom.co.jp:636
+CUSTOMIZE_MANAGER_AD_DOMAIN=NISSEICOM
+CUSTOMIZE_MANAGER_AD_BASE_DN=DC=nisseicom,DC=co,DC=jp</code></pre>
+                <p><strong>これはLDAPSを使う設定例であり、LDAPSが現在の本番で成功確認済みという意味ではありません。</strong>別環境ではサーバー名、短いドメイン名、Base DN、利用可能な暗号化方式をAD管理担当者に確認し、例をそのまま流用しないでください。</p>
+                <h3>Base DNを分解して考える</h3>
+                <p><code>DC=nisseicom,DC=co,DC=jp</code>は、ディレクトリのドメイン部分を表します。<code>DC</code>はDomain Componentの意味です。特定のOUに絞る場合は、そのOUを含むDNを使いますが、実際のAD構造・対象利用者・権限を確認して決めます。部署名から推測して書き換えてはいけません。</p>
+                <p>検索は<code>scope: "sub"</code>、つまりその位置と配下が対象です。Base DNが狭すぎると、パスワードが正しくバインドできても本人が見つからず、ログインが成立しないことがあります。逆に広い範囲では、自動登録対象の広さを確認する必要があります。</p>
+                <h3>設定はどこに置くか</h3>
+                <ul>
+                    <li><strong>正式配置：</strong><code>C:\Apps\CustomizeManager\config\app.env</code>。既存のDB設定を残したまま、AD設定を追加します。</li>
+                    <li><strong>開発時：</strong>起動するプロセスの環境変数、または既存の<code>backend\.env</code>を使う構成です。DB接続設定が既に環境変数にある場合、<code>backend\.env</code>の自動読込みは行われないため、必要なAD設定も起動環境へ明示してください。</li>
+                    <li><strong>配布ZIP：</strong>環境設定ファイルは含めません。更新操作は正式配置の<code>app.env</code>を上書きしません。</li>
+                    <li><strong>設定変更後：</strong>アプリのプロセスを再起動して反映します。ブラウザーの再読み込みだけではサーバー設定は変わりません。</li>
+                </ul>
+                <div class="callout danger">
+                    <p><strong>入れてはいけないもの：</strong>AD検索用アカウントのパスワード、本人のADパスワード、Redmineの検索用パスワードを、この設定へ追加しないでください。本方式では不要です。</p>
+                    <p>DB設定には秘密の値が含まれます。<code>app.env</code>や<code>backend\.env</code>の全文を、チャット、メールの平文、公開フォルダー、Git、配布ZIPへ貼り付けないでください。<code>NEXT_PUBLIC_*</code>にも秘密情報を設定しません。</p>
+                </div>
+            </section>
+
+            <section id="transport">
+                <h2>11. 暗号化と現在の注意点</h2>
+                <h3>ADへの接続方式は3通りあります</h3>
+                <div class="table-scroll">
+                    <table>
+                        <caption>アプリからADへの通信</caption>
+                        <thead><tr><th scope="col">方式</th><th scope="col">設定例</th><th scope="col">動作</th><th scope="col">注意</th></tr></thead>
+                        <tbody>
+                            <tr><th scope="row">LDAPS</th><td><code>ldaps://ADサーバー:636</code></td><td>接続の初めからTLS。TLS 1.2以上と証明書検証を必須にします。</td><td>AD側の対応と正しいサーバー証明書、アプリ側のCA信頼が必要です。</td></tr>
+                            <tr><th scope="row">LDAP＋StartTLS</th><td><code>ldap://ADサーバー:389</code><br>平文許可は未設定または<code>0</code></td><td>LDAP接続後、TLSを開始してからパスワードを送ります。</td><td>StartTLSが失敗したら認証しません。平文へ自動切替しません。</td></tr>
+                            <tr><th scope="row">暗号化しないLDAP</th><td><code>ldap://ADサーバー:389</code><br><code>CUSTOMIZE_MANAGER_AD_ALLOW_INSECURE=1</code></td><td>StartTLSを開始せず、本人のバインドを行います。</td><td><strong>ADへ送るパスワード通信を暗号化しません。</strong>社内方針に基づく明示承認がある場合だけです。</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+                <p><code>CUSTOMIZE_MANAGER_AD_ALLOW_INSECURE</code>に指定できるのは<code>0</code>か<code>1</code>です。<code>true</code>などは設定エラーです。<code>1</code>はLDAP URLでStartTLSを省くための値であり、LDAPS URLを平文へ変える値ではありません。</p>
+                <h3>証明書を確認する理由</h3>
+                <p>暗号化だけでなく、「接続先が本当に会社のADか」を確認するためです。接続URLのホスト名と証明書の名前、有効期限、発行元CAの信頼、証明書チェーンなどを確認します。</p>
+                <p>社内CAが必要な場合は、管理担当者から正しいCA証明書を受け取り、例えば次のようにNode.jsの追加信頼設定を使います。</p>
+                <pre><code>NODE_EXTRA_CA_CERTS=C:\Apps\CustomizeManager\config\ad-root-ca.pem</code></pre>
+                <p>パスは例です。正しいPEM形式のCA証明書を配置し、アプリを実行するアカウントが読めるようにしてください。CA証明書は信頼の根拠になるため、出所を確認せず任意のファイルを登録しないでください。証明書検証を無効にして通す方式は、このアプリでは提供していません。</p>
+                <h3>暗号化は2つの区間を別々に考えます</h3>
+                <div class="table-scroll">
+                    <table>
+                        <caption>片側の暗号化だけでは、もう片側を保護できません</caption>
+                        <thead><tr><th scope="col">ブラウザー → アプリ</th><th scope="col">アプリ → AD</th><th scope="col">パスワード通信の状態</th></tr></thead>
+                        <tbody>
+                            <tr><th scope="row">HTTPS</th><td>LDAPS / StartTLS</td><td>両方の区間を暗号化する構成。証明書・終端・配置も別途正しく整備します。</td></tr>
+                            <tr><th scope="row">HTTP</th><td>LDAPS / StartTLS</td><td>利用者からアプリまでの区間は暗号化されません。</td></tr>
+                            <tr><th scope="row">HTTPS</th><td>暗号化しないLDAP</td><td>アプリからADまでの区間は暗号化されません。</td></tr>
+                            <tr><th scope="row">HTTP</th><td>暗号化しないLDAP</td><td><strong>どちらの区間も暗号化されません。</strong>既存の本番導入記録はこの組み合わせです。</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+                <p>ブラウザー側のHTTP許可は<code>CUSTOMIZE_MANAGER_ALLOW_HTTP=1</code>です。AD側の平文LDAP許可は<code>CUSTOMIZE_MANAGER_AD_ALLOW_INSECURE=1</code>です。名前が似ていますが、<strong>別々の通信区間に対する設定</strong>です。正式配置の起動スクリプトは、ブラウザー側のHTTP許可を<code>config\server.json</code>の<code>allowHttp</code>から渡します。</p>
+                <div class="callout danger">
+                    <p><strong>パスワードを保存しないことと、パスワードが漏れないことは同じではありません。</strong></p>
+                    <p>本方式では、入力したADパスワードをアプリサーバーが一時的に受け取り、本人認証のためADへ送ります。アプリがパスワードを一切受け取らない外部ログイン方式ではありません。保存しなくても、暗号化されていない通信は盗み見されるおそれがあります。</p>
+                    <p>社内・VPN内での利用も、暗号化の代わりにはなりません。ネットワーク制限、HTTPS、AD側TLSの整備は、担当部門の承認・計画に従って進めてください。</p>
+                </div>
+                <h3>現在、確認できていること・いないこと</h3>
+                <ul>
+                    <li><strong>導入記録で確認済み：</strong>承認された平文LDAP389による本人の実ログイン、初回編集者登録、セッション発行、ADパスワード非保存、従来のローカルログイン。</li>
+                    <li><strong>実装・テストで確認する対象：</strong>LDAPS設定、StartTLSの順序、証明書検証の有効化、TLS失敗時にバインドしない動作。</li>
+                    <li><strong>実接続成功は未確認と記録：</strong>本番ADへのLDAPS／StartTLS。コードに対応があるだけで、AD側の証明書やネットワークが整っているとは言えません。</li>
+                </ul>
+            </section>
+
+            <section id="history">
+                <h2>12. 実際に導入した順序</h2>
+                <p>以下はAD対応時の既存記録に基づく説明です。「これから行う一般的な手順」は次章に分けています。既存のREADMEでは、分離検証と本番反映を「2026-12-15」の節に記録しています。</p>
+                <ol class="steps">
+                    <li><strong>使用する認証方式と互換性の方針を決めた。</strong><p>社内ADのLDAP認証を使い、Microsoft Entra IDは導入しない方針にしました。既存のローカル管理者を残し、同じIDでADへフォールバックしないこと、初回ADユーザーは編集者として自動登録することを決めました。</p></li>
+                    <li><strong>AD通信と既存認証への接続部分を実装した。</strong><p><code>ad.server.ts</code>と<code>ldapts</code>を追加し、本人バインドと同じsAMAccountNameの検索を実装しました。担当者の認証元、初回登録、ADのパスワード非保存、画面の認証元表示、1つのログインボタンを整えました。</p></li>
+                    <li><strong>既存データを壊さないDB移行を用意した。</strong><p>既存担当者をローカルのまま保つSQLを作成しました。新しいAD担当者だけがAD認証元を持ち、パスワードハッシュがNULLになるよう制約を追加しました。</p></li>
+                    <li><strong>本番から分離した環境で確認した。</strong><p>承認された専用DBと検証版アプリを使い、移行が既存担当者・パスワード・セッションを保持することを確認しました。本人が入力するADアカウントで実ログインし、DBの<code>auth_provider=ad</code>、<code>role=editor</code>、<code>password_hash=NULL</code>、セッション発行、初期パスワード変更不要を確認しました。</p><p>この実接続には明示承認された平文LDAP389を使いました。分離検証時点では本番を変更せず、専用DBと検証サーバーは片付け済みと記録されています。</p></li>
+                    <li><strong>既存認証と配布物も検証した。</strong><p>従来のローカル管理者ログイン、HTTP・Cookie・保護API、認証テスト10件（当時の実DB・LDAP通信回帰を含む）、型・lint・ビルド、配布ZIPの照合を確認した記録があります。ADログインだけ成功しても、既存利用者が入れなくなったら導入完了ではないためです。</p></li>
+                    <li><strong>承認後に、本番の反映先と退避を確認した。</strong><p>担当者・セッションを私有の退避先へ保存し、既存の本番DBへAD追加SQLを適用しました。本番アプリの接続先が既存の<code>postgres</code>であることも確認した記録があります。「どのDBへ適用するか」を推測で決めたわけではありません。</p></li>
+                    <li><strong>指定されたローカル管理者のIDだけを別操作で変更した。</strong><p>承認された管理者のログオンIDだけを変更し、その担当者コード・パスワード・管理者権限は維持しました。変更対象の旧セッションだけを失効させ、他の担当者・セッションを保持しました。これにより、ADのログオンIDとローカル管理者IDを分けて共存できます。このID変更は、AD追加SQLが自動で行う処理ではありません。</p></li>
+                    <li><strong>サーバーへAD設定を追加し、本アプリだけ更新・起動した。</strong><p>既存DBの接続設定を維持したままAD接続設定を追加し、検証済みZIPから更新しました。Redmine、AD自体の設定、他のIISサイト・サービスは変更していません。</p></li>
+                    <li><strong>公開画面と実ログインの両方を確認した。</strong><p>公開画面HTTP200、ログインボタン1つ、削除したMicrosoft経路の404、未認証データ取得401、空入力400を確認しました。さらに本人のAD実ログイン、編集者の初回登録、パスワード非保存、従来のローカル<code>admin</code>ログインを確認しています。初回登録後に管理者が変更したAD担当者の権限が保持されることも、記録で区別されています。</p></li>
+                </ol>
+                <div class="callout success">
+                    <p><strong>できるようになった理由は、設定を1個入れただけではありません。</strong></p>
+                    <p>ADへの本人確認処理、DBの認証元、初回登録、既存のセッション・権限への接続、サーバー設定、既存データを守る移行と検証を、一式で組み合わせた結果です。</p>
+                </div>
+            </section>
+
+            <section id="reproduce">
+                <h2>13. 別の環境で導入する手順</h2>
+                <div class="callout warning">
+                    <p><strong>この章は管理者向けです。既に導入済みの本番で、そのまま再実行する手順ではありません。</strong></p>
+                    <p>DBの変更・本番更新・通信設定には承認が必要です。移行SQLは再実行用ではありません。利用者が資料を読んだからといって、ADやDBを変更する必要はありません。</p>
+                </div>
+                <h3>手順A：関係者と必要な情報を確認する</h3>
+                <div class="table-scroll">
+                    <table>
+                        <caption>準備する情報と確認先</caption>
+                        <thead><tr><th scope="col">情報</th><th scope="col">確認すること</th></tr></thead>
+                        <tbody>
+                            <tr><th scope="row">AD管理担当者</th><td>ADサーバー、NetBIOSドメイン名、Base DN、本人バインドと本人属性検索の許可、LDAPS／StartTLS対応、CA証明書、アカウントポリシーを確認します。</td></tr>
+                            <tr><th scope="row">サーバー・ネットワーク担当者</th><td>アプリサーバーからADへのDNS・経路・ポート、社内/VPNの許可範囲、HTTPS方針、アプリ実行アカウントを確認します。</td></tr>
+                            <tr><th scope="row">DB管理担当者</th><td>正式な接続先DB、移行済みの項目、バックアップ、DDL実行権限、更新時間と復元方法を確認します。</td></tr>
+                            <tr><th scope="row">アプリ管理者</th><td>有効なローカル管理者、IDの重複、初回編集者登録の許可範囲、権限変更・利用停止の運用を確認します。</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+                <h3>手順B：反映するDBと移行状況を確認する</h3>
+                <p>DB管理担当者が許可されたクライアントから、例えば次の読み取り専用SQLで確認します。接続情報をチャットへ貼り付ける必要はありません。</p>
+                <pre><code>SELECT current_database() AS database_name, current_user AS database_role;
+
+SELECT column_name, is_nullable, column_default
+FROM information_schema.columns
+WHERE table_schema = 'public'
+  AND table_name = 'm_tanto'
+  AND column_name IN ('auth_provider', 'password_hash', 'password_change_required')
+ORDER BY column_name;</code></pre>
+                <p>すでに<code>auth_provider</code>が存在する場合は、適用履歴と制約も確認してください。存在するからといってSQLを再実行したり、エラーが出たから列を削除してやり直したりしないでください。</p>
+                <h3>手順C：退避後、必要なSQLだけを順番に適用する</h3>
+                <p>AD対応前の既存環境では、担当者・セッションなどが既に存在する前提です。全く新しい環境なら、前提のテーブルも必要です。</p>
+                <ol>
+                    <li><a href="database/20261201_add_screen_change_history.sql">履歴テーブル追加SQL</a>：未適用の新しい環境だけ。</li>
+                    <li><a href="database/20261202_add_staff_authentication.sql">担当者・セッション追加SQL</a>：未適用の新しい環境だけ。</li>
+                    <li><a href="database/20261215_add_ad_authentication.sql">AD認証追加SQL</a>：AD対応版の更新前に、未適用の環境へ一度だけ。</li>
+                </ol>
+                <p>事前に既存担当者・セッション・関連定義を退避し、成功・失敗時の扱いを確認します。<strong>アプリ更新スクリプトはDB移行を自動実行しません。</strong>既に導入済みの環境では、適用済みSQLを繰り返し実行しないでください。</p>
+                <h3>手順D：新しいDBだけ、最初のローカル管理者を作る</h3>
+                <p>担当者がまだ1人もいない新しいDBでは、対話可能なターミナルで次を実行します。既存環境で管理者を増やすために、この初回作成コマンドを使うものではありません。</p>
+                <pre><code>Set-Location C:\CustomizeManager\frontend
+npm.cmd run create-admin</code></pre>
+                <p>IDはADと衝突しないアプリ専用のものを検討し、パスワードもアプリ専用にします。パスワードはターミナルの対話入力を使い、チャット・コマンド引数・SQLファイルへ書きません。既に担当者がいる場合、このコマンドは停止します。</p>
+                <h3>手順E：アプリサーバーからADへ到達できるか確認する</h3>
+                <p>AD管理者が指定したホスト・ポートについて、アプリを動かすサーバー上で確認します。以下はLDAPSの例です。</p>
+                <pre><code>Test-NetConnection -ComputerName AD6.nisseicom.co.jp -Port 636</code></pre>
+                <p><code>TcpTestSucceeded=True</code>は、TCP接続ができたことだけを示します。<strong>証明書が正しい、LDAP認証が成功する、本人が検索できる、という証明にはなりません。</strong>StartTLSの場合も389番の到達確認だけで完了しません。障害がある場合は担当部門へ確認し、ファイアウォールを無断で広げたり、暗号化を外して通したりしないでください。</p>
+                <h3>手順F：設定・証明書を配置する</h3>
+                <p><code>config\app.env</code>の既存DB設定を残し、ADの3項目を追加します。必要に応じて正しいCA証明書と<code>NODE_EXTRA_CA_CERTS</code>も設定します。設定ファイルをIIS公開フォルダーへコピーしないでください。正式配置の初回設定では、既存の操作スクリプトが設定ファイルのアクセス権を管理者・SYSTEM・Local Serviceに限定する構成です。</p>
+                <h3>手順G：検証済みの配布物を作って更新する</h3>
+                <p>開発環境では既存の配布コマンドを使います。</p>
+                <pre><code>Set-Location C:\CustomizeManager\frontend
+npm.cmd run package:deployment</code></pre>
+                <p>本番ビルド、standalone資材のコピー、ZIP作成、別フォルダーへの展開、全ファイルのSHA-256照合、起動・認証APIの確認を行う既存手順です。成功したZIPを新しいフォルダーへ展開し、サーバー側では同梱の<code>Update-App.cmd</code>、必要に応じて<code>Start-App.cmd</code>を使います。手動で他のサービスを一括停止しません。</p>
+                <p>Node.jsは既存手順の要件である22.18以上を使い、配布先では配布物に記録されたOS・CPUと同じNode.jsメジャーバージョンを確認します。初回構築・UAC・IIS・常駐タスクの詳細は<a href="README-server.md">サーバー手順書</a>を参照してください。</p>
+                <h3>手順H：利用者本人がログインし、結果を確認する</h3>
+                <ol>
+                    <li>更新後の画面を再読み込みします。</li>
+                    <li>本人がAD IDとパスワードを画面へ入力します。説明担当者が代わりにパスワードを預かる必要はありません。</li>
+                    <li>認証元AD、初回は編集者、担当者コード、氏名の表示を確認します。</li>
+                    <li>DBで認証元・役割・パスワード非保存・セッション期限を、秘密値を表示せず確認します。</li>
+                    <li>既存ローカル管理者のログインと、未認証・権限不足の拒否も確認します。</li>
+                </ol>
+                <h3>失敗時の戻し方も導入前に決める</h3>
+                <p>操作スクリプトのアプリ更新失敗時の旧版復元と、DB移行の復元は別です。DB定義が変わった状態で単にZIPを戻せば十分とは限りません。反映先・退避・旧版との互換性・セッションの扱いを管理者が確認し、復元計画に従って対応してください。</p>
+            </section>
+
+            <section id="user-steps">
+                <h2>14. 利用者のログイン手順</h2>
+                <ol class="steps">
+                    <li><strong>社内で許可されたネットワークまたはVPNからアプリを開く。</strong><p>既存の公開URLは<code>http://10005299V14.nisseicom.co.jp</code>です。URLや通信方針が更新された場合は、管理者が案内する最新のものを使ってください。</p></li>
+                    <li><strong>ADのログオンIDを、ドメインなしで入力する。</strong><p>例えばWindowsのアカウントが<code>EXAMPLE\taro.yamada</code>なら、入力するのは<code>taro.yamada</code>です。<code>EXAMPLE\</code>は付けません。UPNやメールアドレスではなく、WindowsのログオンID（sAMAccountName）を確認してください。</p></li>
+                    <li><strong>ADのパスワードを入力する。</strong><p>会社の対象ADアカウントで使うパスワードです。アプリ専用のローカルアカウントの場合だけ、従来のアプリ用パスワードを使います。どちらも同じログインボタンです。</p></li>
+                    <li><strong>必要なら「ユーザIDを保存する」を選ぶ。</strong><p>アプリが保存するのはIDだけです。パスワードやセッショントークンをlocalStorageに保存する機能ではありません。共有PCでは保存を避け、利用後にログアウトしてください。ブラウザー独自のパスワード保存機能は、アプリのこのチェックとは別です。</p></li>
+                    <li><strong>ログインを押し、氏名・役割・認証元を確認する。</strong><p>初回AD認証では、事前にアプリ担当者を手作業で登録していなくても、編集者として自動登録されます。管理者機能が使えないことは、初回の正常な動作です。</p></li>
+                    <li><strong>作業終了時はログアウトする。</strong><p>通常の幅では左メニュー下端、狭い画面では上部メニューに残るログアウトを使います。本文やメニュー項目をスクロールしても、ログアウトを利用できる配置です。未保存の編集がある場合は、既存の破棄確認に従ってください。</p></li>
+                </ol>
+                <div class="callout">
+                    <p><strong>IDが分からない場合：</strong>会社のアカウント管理担当者へ、対象ADの「WindowsログオンID／sAMAccountName」を確認してください。メールアドレスから推測しないでください。パスワードを説明担当者やチャットに送る必要はありません。</p>
+                </div>
+            </section>
+
+            <section id="operations">
+                <h2>15. 管理者の運用と利用停止</h2>
+                <h3>アプリ側の管理者が担当すること</h3>
+                <p>「マスタメンテナンス」→「担当者マスタ」で、アプリ内の権限、状態、有効期間などを管理します。初回AD登録は編集者なので、必要に応じて管理者が役割を変更します。ADのグループ所属を変えても、このアプリの役割を自動変更する仕組みではありません。</p>
+                <h3>AD管理者が担当すること</h3>
+                <p>ADパスワードの変更・再設定、ADアカウントの無効化、AD側のロック解除、ADのログオンID変更、AD接続方式・証明書・ポリシーはAD側で管理します。アプリからADパスワードやADログオンIDを変更する操作は拒否します。</p>
+                <div class="table-scroll">
+                    <table>
+                        <caption>操作する場所と影響</caption>
+                        <thead><tr><th scope="col">やりたいこと</th><th scope="col">操作先</th><th scope="col">アプリへの影響・注意</th></tr></thead>
+                        <tbody>
+                            <tr><th scope="row">編集者を閲覧者にする</th><td>アプリの担当者マスタ。</td><td>役割変更時に、その担当者の全セッションが失効します。再ログイン後も変更した役割を保持します。</td></tr>
+                            <tr><th scope="row">アプリの利用をすぐ止める</th><td>アプリの担当者マスタを無効化。</td><td>全セッション失効と、その後のログイン拒否。ADアカウント自体は削除しません。</td></tr>
+                            <tr><th scope="row">会社のADアカウントを止める</th><td>AD管理者。</td><td>新しいAD認証はADの判定に従います。既存のアプリセッションは即時同期されないため、緊急時はアプリも無効化します。</td></tr>
+                            <tr><th scope="row">ADパスワードを変更する</th><td>会社で定めたAD側の変更手順。</td><td>次回のアプリログインには新しいADパスワードを使います。アプリの既存セッションは即時失効しません。</td></tr>
+                            <tr><th scope="row">ローカルパスワードを再設定する</th><td>アプリの管理者機能・管理者向けCLI。</td><td>対象はローカル担当者のみ。初期パスワードの本人変更と、セッション失効の既存ルールに従います。</td></tr>
+                            <tr><th scope="row">アプリ側のログイン停止を解除する</th><td>アプリの担当者マスタ。</td><td>アプリの失敗回数・停止状態だけを解除します。AD側のアカウントロックは解除しません。</td></tr>
+                            <tr><th scope="row">ADのログオンIDを改名する</th><td>AD管理者とアプリ管理者が連携。</td><td>既存担当者との自動再紐付けはありません。アプリ側のID直接変更も拒否するため、コード・履歴・権限を守る移行計画が必要です。</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+                <h3>ログイン失敗の停止には2種類あります</h3>
+                <ul>
+                    <li><strong>アプリ側：</strong>登録済み担当者の認証失敗は5回で15分停止します。管理者がアプリ側の停止を解除できます。</li>
+                    <li><strong>AD側：</strong>ADのアカウントロック、期限、パスワードポリシーなどは会社の設定に従います。アプリの停止解除では直りません。</li>
+                    <li><strong>未登録ADユーザー：</strong>まだ担当者行がないため、アプリの登録済み担当者向け失敗回数管理はありません。認証失敗・ロックはADポリシーに従います。</li>
+                </ul>
+                <p>何度も試すとAD側のロックも招くことがあります。原因が分からない場合は、連打して試し続けるのではなく管理者へ確認してください。</p>
+                <h3>自動同期されないものを把握する</h3>
+                <p>現在は、AD全ユーザーの一括取込、部署・グループからの役割割当て、プロフィールの定期同期、退職・無効化の即時同期、ADのSID／objectGUIDによる改名後の自動追跡は行っていません。AD側でIDが変わると、新しいIDが未登録として扱われる可能性があります。改名時は担当者コード・更新履歴・権限の継続を管理者同士で確認してください。</p>
+            </section>
+
+            <section id="troubleshooting">
+                <h2>16. ログインできないとき</h2>
+                <p>まず「入力」「アプリの利用許可」「AD接続」「DB・配置」のどこで失敗しているかを分けます。HTTPの数字は、サーバーが返す結果の分類です。画面に出る文言と発生時刻も確認してください。</p>
+                <div class="table-scroll">
+                    <table>
+                        <caption>代表的なエラーと確認順序</caption>
+                        <thead><tr><th scope="col">症状・応答</th><th scope="col">主な原因</th><th scope="col">次に確認すること</th></tr></thead>
+                        <tbody>
+                            <tr><th scope="row">400：入力形式のエラー</th><td>空欄、不正なID形式、AD IDにドメイン・UPNを付けた、禁止文字・文字数、JSON不正。</td><td>ドメインなしのsAMAccountNameか確認。パスワードは本人が再入力し、他者へ送らないでください。</td></tr>
+                            <tr><th scope="row">401：本人確認できない、利用できない担当者</th><td>資格情報の不一致、本人が検索範囲で見つからない、アプリで無効・期間外・停止、ローカルIDとの重複など。</td><td>認証元、ID、アプリ側の状態・期間・停止を確認。その後、AD側の状態・Base DNを管理者が確認します。</td></tr>
+                            <tr><th scope="row">403：HTTPS必須の案内</th><td>本番がHTTPなのに、HTTP運用が許可されていない。</td><td>正しい公開URLと、承認された通信方針・起動設定を確認します。認証チェックを無効化して回避しません。</td></tr>
+                            <tr><th scope="row">403：権限不足・初期パスワード変更要求</th><td>役割が足りない、ローカル初期パスワードをまだ変更していない。</td><td>初回AD登録は編集者であることを確認。AD担当者に初期変更要求が出る場合は、登録元・DB定義・稼働版を確認します。</td></tr>
+                            <tr><th scope="row">403：送信元のエラー</th><td>別Originからの書き込み、公開URLやプロキシ設定の不一致など。</td><td>正式なURLとIIS転送・Host設定を確認します。Origin検証を外さないでください。</td></tr>
+                            <tr><th scope="row">429：認証処理が混み合っている</th><td>同じアプリプロセスの認証処理が同時実行上限に達した。</td><td>少し待って再実行。現実装は同一プロセスの認証処理4件までで、全体の包括的なレート制限ではありません。</td></tr>
+                            <tr><th scope="row">503：AD設定未設定・不正</th><td>3項目の不足、URL・NetBIOS名・許可フラグの形式不正、設定が起動プロセスへ反映されていない。</td><td>サーバー側の設定場所・変数名・値の形式・再起動を確認します。設定ファイル全文を共有しないでください。</td></tr>
+                            <tr><th scope="row">503：接続・暗号化・証明書の案内</th><td>DNS、経路、ポート、AD停止、TLS対応、証明書の信頼・名前・期限、検索権限、接続解除の障害など。</td><td>アプリサーバーからの到達性、CA、AD側ログ、サーバーログの処理段階を確認します。平文へ自動切替はしません。</td></tr>
+                            <tr><th scope="row">503：検索結果・氏名・メールの形式エラー</th><td>複数一致、多値属性、長すぎる氏名、不正なメール形式など。</td><td>対象本人のsAMAccountName・displayName・mailと検索範囲をAD管理者が確認します。</td></tr>
+                            <tr><th scope="row">503：有効なローカル管理者が必要</th><td>初回自動登録の前提を満たしていない。</td><td>ローカル管理者の認証元・役割・有効状態・有効期間を確認します。新しい空のDBだけ初回管理者コマンドを使います。</td></tr>
+                            <tr><th scope="row">503：DBの項目定義が旧版</th><td>AD追加SQLが未適用、別DBへ適用、アプリとDBの版が不一致。</td><td>実際の接続先DBと適用履歴を確認します。適用済みSQLを闇雲に再実行しません。</td></tr>
+                            <tr><th scope="row">ログインしたのに、次のAPIで401</th><td>Cookieが送られない、セッション期限、担当者の権限・状態変更、別サーバー・別DBなど。</td><td>Cookieの有無と属性、URLの一致、DBのセッション状態を確認します。Cookieのトークン値を共有しません。</td></tr>
+                            <tr><th scope="row"><code>/api/auth/microsoft</code>が404</th><td>未実装だったMicrosoft経路を削除したため。</td><td>正常な削除結果です。1つのログインボタンと<code>/api/auth/login</code>を使います。</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+                <h3>タイムアウトと再試行の注意</h3>
+                <p>ADの接続・操作には5秒のタイムアウト、検索には5秒の制限があります。ただし複数段階があるため、「1回のログイン全体が必ず5秒で終わる」という意味ではありません。自動で本人認証を再試行せず、エラーを返します。</p>
+                <h3>管理者へ伝えてよい情報</h3>
+                <ul>
+                    <li>発生した日時、使用した公開URL、画面のエラーメッセージ、HTTPの応答分類。</li>
+                    <li>ADとローカルのどちらで使う予定か、以前は成功していたか、他の利用者にも起きるか。</li>
+                    <li>組織で許可された範囲のログオンID。必要な場合だけ、適切な連絡経路で伝えてください。</li>
+                </ul>
+                <p><strong>送ってはいけない情報：</strong>パスワード、Cookieの値、セッショントークン、DB接続文字列、環境ファイルの全文。ブラウザーの通信記録にはパスワードやCookieが含まれる可能性があるため、そのまま添付しないでください。</p>
+            </section>
+
+            <section id="verification">
+                <h2>17. 確認方法と受入チェック</h2>
+                <h3>「画面が開いた」だけではAD認証の確認になりません</h3>
+                <p>公開画面のHTTP200は、アプリに到達できることの確認です。AD本人認証、初回登録、パスワード非保存、権限制御まで成立した証拠とは別です。受入確認は下記を分けて実施します。</p>
+                <div class="table-scroll">
+                    <table>
+                        <caption>導入時の受入観点</caption>
+                        <thead><tr><th scope="col">確認項目</th><th scope="col">期待する結果</th></tr></thead>
+                        <tbody>
+                            <tr><th scope="row">ログイン画面</th><td>ログインボタンは1つ。AD IDはドメインなしと案内され、従来のローカルアカウントも利用できます。</td></tr>
+                            <tr><th scope="row">初回ADログイン</th><td>本人が入力して成功。担当者が1人登録され、認証元AD・初回編集者・初期変更不要になります。</td></tr>
+                            <tr><th scope="row">ADパスワード非保存</th><td>担当者の<code>password_hash</code>がNULL。履歴・応答にもパスワードやハッシュを出しません。</td></tr>
+                            <tr><th scope="row">再ログイン</th><td>同じ担当者を使い、二重登録しません。管理者が変更した役割を保持します。</td></tr>
+                            <tr><th scope="row">既存ローカルログイン</th><td>従来のパスワードで成功。担当者コード・権限・既存パスワードを維持します。</td></tr>
+                            <tr><th scope="row">ローカルIDとの重複</th><td>ローカルのパスワード不一致をAD認証で救済しません。</td></tr>
+                            <tr><th scope="row">無効・期間外・停止中のAD担当者</th><td>ログインを拒否し、自動で再登録・復活させません。</td></tr>
+                            <tr><th scope="row">未認証・権限不足</th><td>データAPIは401、権限不足は403。画面だけでなくAPIでも拒否します。</td></tr>
+                            <tr><th scope="row">セッション・ログアウト</th><td>最大8時間のセッション。ログアウト後は同じセッションで保護APIを利用できません。</td></tr>
+                            <tr><th scope="row">TLS方式</th><td>採用する方式で証明書検証まで成立。StartTLS失敗を平文接続で成功扱いにしません。</td></tr>
+                            <tr><th scope="row">AD障害</th><td>接続・証明書・検索の障害を明示し、ローカルへ黙って切り替えません。</td></tr>
+                            <tr><th scope="row">スクロール時のログアウト表示</th><td>長い本文の上・中・下、低い画面、狭い画面で表示が残り、メニュー項目だけのスクロールとボタン操作ができます。</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+                <h3>秘密値を表示せず、DBで確認する例</h3>
+                <p>管理者が、承認された本人の検証結果に対して実行する読み取り専用の例です。IDの仮置き文字列は、許可された端末で置き換えてください。パスワードそのものやトークンをSELECTする必要はありません。</p>
+                <pre><code>SELECT auth_provider, role, password_change_required,
+       password_hash IS NULL AS password_not_stored
+FROM public.m_tanto
+WHERE logon_id = '&lt;本人が検証したログオンID&gt;';
+
+SELECT s.created_at, s.expires_at
+FROM public.wg_auth_session AS s
+JOIN public.m_tanto AS t ON t.tanto_code = s.tanto_code
+WHERE t.logon_id = '&lt;本人が検証したログオンID&gt;'
+ORDER BY s.created_at DESC
+LIMIT 3;</code></pre>
+                <p>初回AD担当者の期待値は、<code>ad</code>、<code>editor</code>、<code>false</code>、<code>password_not_stored=true</code>です。後から権限を変更した担当者はeditorでなくても正常です。セッションはログアウト後には削除されるため、確認時点も区別します。</p>
+                <h3>開発者向けの既存チェック</h3>
+                <pre><code>Set-Location C:\CustomizeManager\frontend
+npm.cmd test
+npm.cmd exec -- next typegen
+node .\node_modules\typescript\bin\tsc --noEmit
+npm.cmd run lint -- app scripts tests
+npm.cmd run build</code></pre>
+                <p>通常のテストは入力検証・パスワード・LDAP処理などを検証します。LDAPの単体テストはモックやループバックの検証用サーバーを使うため、<strong>それが成功しても本番ADへの接続成功の証明ではありません。</strong></p>
+                <p><code>CUSTOMIZE_MANAGER_DB_TESTS=1</code>は実DBテストの明示的な有効化です。トランザクションでROLLBACKしますが、テーブルのロックや履歴IDの欠番などの影響があります。<code>test:auth-http</code>は短時間テスト担当者を作成して削除するため、許可された専用・ローカル検証環境でのみ実施してください。資料を読むために本番で実行する必要はありません。</p>
+                <h3>確認結果を説明するときの書き分け</h3>
+                <ul class="checklist">
+                    <li><strong>実装：</strong>「LDAPSとStartTLSに対応するコードがあります」。</li>
+                    <li><strong>単体テスト：</strong>「TLSの順序と、失敗時に本人バインドしないことをテストしています」。</li>
+                    <li><strong>実環境：</strong>「導入時に実ログインできたのは、承認された平文LDAP389です」。</li>
+                    <li><strong>未確認：</strong>「本番ADでのLDAPS／StartTLS成功は未確認と記録されています」。</li>
+                </ul>
+                <p>この4つを混ぜずに説明すると、「対応した」と「実際に暗号化して運用できている」の取り違えを防げます。</p>
+            </section>
+
+            <section id="faq">
+                <h2>18. よくある質問</h2>
+                <h3>Q1. ADユーザーをアプリに全員登録したのですか？</h3>
+                <p>いいえ。初回の本人認証に成功したユーザーだけ、担当者を自動登録します。AD全体の一括取込や定期同期ではありません。</p>
+                <h3>Q2. ADパスワードをDBへコピーしたのですか？</h3>
+                <p>いいえ。アプリは本人が入力したパスワードでADへ認証を依頼します。AD担当者のパスワードハッシュはNULLです。ただし、入力したパスワードはアプリサーバーが一時的に受け取ります。通信の暗号化は別途必要です。</p>
+                <h3>Q3. Microsoftアカウントでログインするのと同じですか？</h3>
+                <p>違います。今回は社内AD DSへLDAPで接続する方式です。Microsoft Entra IDやMicrosoftアカウントの外部ログインは使用しません。</p>
+                <h3>Q4. Windowsにログインしていれば、自動でアプリに入れますか？</h3>
+                <p>いいえ。現在はアプリの画面でID・パスワードを入力します。Windows統合認証やKerberosによる自動SSOを実装したわけではありません。</p>
+                <h3>Q5. アプリサーバーをADへ参加させたから使えるのですか？</h3>
+                <p>本人確認の中心は、アプリのLDAPクライアントが本人のID・パスワードでADへ接続する処理です。ドメイン参加した端末のWindowsログイン情報を自動利用する方式ではありません。サーバーの所属・アクセス許可など会社側の構成要件は担当部門の方針に従います。</p>
+                <h3>Q6. Redmineの設定やパスワードをコピーすればよいのですか？</h3>
+                <p>いいえ。他システムの検索用アカウントが必要な方式とは異なり、今回は本人の接続で検索します。ADの接続先などの非秘密情報は管理者に確認できますが、検索用パスワードを流用する必要はありません。Redmine自体も変更していません。</p>
+                <h3>Q7. 初回ログインしたら管理者になりますか？</h3>
+                <p>なりません。編集者として登録します。管理者機能が必要なら、アプリ管理者が役割を変更します。ADの管理者・グループ所属だからアプリでも管理者、という自動対応はありません。</p>
+                <h3>Q8. AD障害時はローカルで同じIDを使えますか？</h3>
+                <p>登録済みAD担当者の認証元を、障害時に自動でローカルへ変更することはありません。別途維持しているローカル管理者は従来の認証方法で利用できますが、DBやアプリ自体の障害まで回避できるわけではありません。</p>
+                <h3>Q9. ADパスワードをアプリで変更できますか？</h3>
+                <p>できません。会社で定めたAD側の手順を使ってください。アプリのパスワード変更・再設定機能はローカル担当者向けです。</p>
+                <h3>Q10. ADで利用停止したら、今開いているアプリもすぐ止まりますか？</h3>
+                <p>即時同期はありません。既存のアプリセッションは最大8時間です。緊急停止ではアプリの担当者マスタも無効化し、セッションを失効させます。</p>
+                <h3>Q11. 管理者が変更した役割は次のADログインで戻りますか？</h3>
+                <p>戻りません。編集者にするのは初回登録時だけです。既存担当者の役割は再ログインでも維持します。</p>
+                <h3>Q12. LDAPSの設定例があるので、本番も暗号化されていますか？</h3>
+                <p>設定例と稼働実績は別です。既存記録の本番AD接続は承認された平文LDAP389で、LDAPS／StartTLSの実接続成功は未確認です。さらにブラウザー側のHTTP／HTTPSも別に確認してください。</p>
+                <h3>Q13. 「ユーザIDを保存する」はパスワード保存ですか？</h3>
+                <p>違います。アプリが保存するのはログオンIDだけです。ブラウザーに元々あるパスワード保存機能とは別の機能です。</p>
+                <h3>Q14. 同じIDなのにADパスワードで入れないのはなぜですか？</h3>
+                <p>そのIDがローカル担当者として先に登録されている場合、ローカル認証が優先されます。パスワード不一致をADで救済しない設計です。管理者に認証元とID重複を確認してください。</p>
+                <h3>Q15. このHTMLを読むためにアプリやインターネットが必要ですか？</h3>
+                <p>必要ありません。このHTML単体をブラウザーで開けます。外部のCSS・JavaScript・画像・フォントを読み込まず、印刷・PDF保存にも対応しています。参照先のソースファイルはリポジトリと一緒に置いた場合、公式Web資料はインターネットが利用できる場合に開けます。</p>
+            </section>
+
+            <section id="explain">
+                <h2>19. そのまま使える説明例</h2>
+                <h3>30秒で説明する場合</h3>
+                <blockquote>このアプリ自身に会社のパスワードを登録するのではなく、会社のADに本人確認をしてもらうようにしました。確認が成功した人は、初回にアプリの担当者として編集者で登録されます。その後の権限とログイン状態はアプリが管理します。従来のローカル管理者も残しています。ただし、ADログインの成功と通信の暗号化は別で、導入時に実接続を確認したのは承認済みの平文LDAPです。</blockquote>
+                <h3>3分程度で、初心者へ順番に説明する場合</h3>
+                <ol class="steps">
+                    <li><strong>会社の名簿・受付に当たるものを紹介する。</strong><p>「会社にはADという、社員のアカウントを管理する仕組みがあります。このアプリは新しく社員を作るのではなく、そのADを本人確認先として使います。」</p></li>
+                    <li><strong>入力後、どこへ問い合わせるか説明する。</strong><p>「画面にIDとパスワードを入力すると、まずアプリのサーバーが受け取ります。そこからADへ、本人のIDとパスワードで接続してよいかを確認します。この接続操作がバインドです。」</p></li>
+                    <li><strong>同じ本人の情報を確認する理由を説明する。</strong><p>「接続できたら、同じログオンIDのユーザーを検索し、氏名やメールを取得します。別の人や複数の人に一致していないかも確認します。」</p></li>
+                    <li><strong>アプリの利用者台帳を作る理由を説明する。</strong><p>「本人が分かっても、このアプリで何をしてよいかは別です。初回は担当者台帳を編集者として作ります。管理者にする場合は、アプリの管理者が変更します。ADパスワードは台帳に保存しません。」</p></li>
+                    <li><strong>ログイン後の通行証を説明する。</strong><p>「毎回パスワードを送り直すのではなく、アプリが期限付きの通行証を発行します。画面やAPIはその通行証と権限を確認します。ログアウトすると、この通行証を無効にします。」</p></li>
+                    <li><strong>既存利用者と重要な注意点を伝える。</strong><p>「従来のローカル管理者は残しています。ADが使えないときも管理に必要だからです。また、ADで本人確認できることと通信が暗号化されることは別です。実際の導入記録は承認済みの平文LDAPなので、HTTPS・AD側TLSの確認は別途必要です。」</p></li>
+                </ol>
+                <h3>避けたい説明と、正確な言い換え</h3>
+                <div class="table-scroll">
+                    <table>
+                        <caption>誤解を防ぐ言い方</caption>
+                        <thead><tr><th scope="col">避けたい言い方</th><th scope="col">正確な言い方</th></tr></thead>
+                        <tbody>
+                            <tr><td>ADのパスワードをDBに入れた。</td><td>本人の入力でADに認証を依頼し、アプリにはADパスワードを保存しない。</td></tr>
+                            <tr><td>Microsoftログインを付けた。</td><td>社内AD DSへのLDAP本人認証を追加した。</td></tr>
+                            <tr><td>会社の社員なら管理者になれる。</td><td>初回は編集者。アプリの管理者が役割を管理する。</td></tr>
+                            <tr><td>Windowsにログインしているので自動で入れる。</td><td>現在はアプリのログイン画面でAD ID・パスワードを入力する。</td></tr>
+                            <tr><td>ADを止めたら、アプリも即時に止まる。</td><td>既存セッションの即時同期はない。緊急時はアプリ担当者も無効化する。</td></tr>
+                            <tr><td>LDAPS対応なので、今の本番も安全に暗号化されている。</td><td>実装上の対応と実接続の確認は別。既存記録は平文LDAP389で、TLS実接続は未確認。</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <section id="references">
+                <h2>20. 根拠資料と読み方</h2>
+                <h3>このプロジェクトの根拠</h3>
+                <ul>
+                    <li><a href="frontend/README.md">frontend/README.md</a>：AD設定、初回登録、分離検証・本番反映の既存記録、認証・権限・テスト手順。</li>
+                    <li><a href="architecture.md">architecture.md</a>：0.5節「AD認証追加」。最新方式と既存の認証設計の関係。</li>
+                    <li><a href="system-overview.md">system-overview.md</a>：システム全体の構成・運用上の位置付け。</li>
+                    <li><a href="README-server.md">README-server.md</a>：正式配置、IIS・Node.js、設定ファイル、AD対応版の導入順序。</li>
+                    <li><a href="frontend/app/lib/ad.server.ts">AD通信の実装</a>、<a href="frontend/app/lib/auth.server.ts">認証・セッションの実装</a>、<a href="frontend/app/lib/staff-db.server.ts">担当者登録の実装</a>、<a href="database/20261215_add_ad_authentication.sql">AD追加SQL</a>：実際の処理と制約の根拠。</li>
+                    <li><a href="frontend/tests/authentication.test.mts">認証テスト</a>：本人照合、変更しないパスワード、TLS分岐、エラー、通信開始方式、実DBテストの条件。</li>
+                </ul>
+                <h3>一般的な仕組みを理解するための公式資料</h3>
+                <ul>
+                    <li><a href="https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/get-started/virtual-dc/active-directory-domain-services-overview">Microsoft Learn：Active Directory Domain Services overview</a>：AD DSが管理する情報と役割。</li>
+                    <li><a href="https://learn.microsoft.com/en-us/windows/win32/adschema/a-samaccountname">Microsoft Learn：SAM-Account-Name attribute</a>：sAMAccountNameの意味と属性定義。</li>
+                    <li><a href="https://learn.microsoft.com/en-us/troubleshoot/windows-server/active-directory/enable-ldap-over-ssl-3rd-certification-authority">Microsoft Learn：Enable LDAP over SSL</a>：AD側LDAPSと証明書・信頼の考え方。証明書の具体的な構築はAD担当部門の最新方針に従ってください。</li>
+                </ul>
+                <h3>資料の範囲と更新</h3>
+                <p>このHTMLは、2026年12月16日時点の作業ツリーのコードと既存記録を説明する資料です。AD対応のコードがあること、単体テストの条件、導入時の実接続結果、現在も継続して稼働しているかの監視は、それぞれ別の証拠です。この資料だけで、将来の稼働状態や未確認のTLS接続成功を保証するものではありません。</p>
+                <p>AD接続方式、公開URL、自動登録の役割、検索範囲、セッション期限、ID変更・利用停止の扱いを変更した場合は、実装と運用手順だけでなく、この資料も更新してください。</p>
+                <p class="small">HTMLは単独で閲覧できます。リポジトリ内の参照リンクは、このファイルをリポジトリ直下に置いた場合の相対リンクです。ファイルだけを配布した場合でも本文は読めますが、参照元のコード・Markdownは別途必要です。</p>
+                <p class="back-top"><a href="#top">資料の先頭へ戻る</a></p>
+            </section>
+            <footer class="footer">CustomizeManager / ADアカウント認証の説明資料 / 2026-12-16</footer>
+        </main>
+    </div>
+</body>
+</html>

@@ -8,7 +8,7 @@ import { FieldGrid } from "./components/customization-form";
 import { MasterMaintenance } from "./components/master-maintenance";
 import { LoginForm } from "./components/login-form";
 import { PasswordChangeForm } from "./components/password-change-form";
-import { canEdit, ROLE_NAMES, type SessionUser } from "./lib/staff";
+import { AUTH_PROVIDER_NAMES, canEdit, ROLE_NAMES, type SessionUser } from "./lib/staff";
 import {
     BODY_FIELDS, fieldEditable, HEADER_FIELDS, INITIAL_SEARCH, SEARCH_FIELDS,
     type FieldValues, type HistoryRow, type Metadata,
@@ -367,8 +367,9 @@ export default function Home() {
             <header className="top"><span>{TITLES[page]}</span><div className="authUser sub">
                 <span className="authUserName" title={`${user.tanto_name} (${user.tanto_code})`}>{user.tanto_name} ({user.tanto_code})</span>
                 <span className="badge neutral">{ROLE_NAMES[user.role]}</span>
-                <button className="btn secondary compactButton" type="button" disabled={saving}
-                    onClick={() => setPasswordDialog(true)}>パスワード変更</button>
+                <span className="badge neutral">{AUTH_PROVIDER_NAMES[user.auth_provider]}</span>
+                {user.auth_provider === "local" && <button className="btn secondary compactButton" type="button" disabled={saving}
+                    onClick={() => setPasswordDialog(true)}>パスワード変更</button>}
             </div></header>
             <div className="content">
                 {!metadata && !metadataError && <p className="sub" role="status">Cus一覧DBから選択肢を読み込み中です…</p>}

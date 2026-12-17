@@ -70,9 +70,35 @@
 - 検索条件はAND、拠点の複数値はIN。型別の完全／部分／以上／以下をパラメーター化し、登録更新日時は日付へ比較変換する。
 - 一覧と全件出力は同じ検索・並び順生成を使用。ソート項目は許可リスト、同順位は法人・年度・項番・明細IDで安定化。JSON集約も行番号で順序を保証する。
 - CSVは読取専用・REPEATABLE READのスナップショットから生成。UTF-8 BOM、同12列、引用符・改行保持、数式保護。クライアントはJSONエラーや異なるMIMEをダウンロードしない。
-- アプリ名はGrowOne財務会計、faviconは提供NCNU.ico。ローカル担当者認証・権限・セッション・配布／サーバー操作基盤は維持。AD・AI・定期取込は今回の確認により保留。
+- アプリ名はGrowOne財務会計、faviconは提供NCNU.ico。ローカル担当者認証・権限・セッション・配布／サーバー操作基盤は維持。AI・定期取込は保留。AD認証の追加は次節を参照。
 
 詳細な仕様・確認結果・検証方法は[frontend/README.md](./frontend/README.md)と[DESIGN_REVIEW.md](./frontend/DESIGN_REVIEW.md)を参照。
+
+### 0.5 2026-12-15 AD認証追加（本番反映済み）
+
+認証については本節を最新仕様とし、後続の行番号・ファイル規模・旧認証経路のスナップショットより優先する。
+
+- ログインは従来の`POST /api/auth/login`とボタン1つを使用する。Microsoftアカウントの未実装ボタンとAPIは削除した。
+- [ad.server.ts](./frontend/app/lib/ad.server.ts)を追加し、`ldapts`で本人の`NetBIOSドメイン\ログオンID`をバインドする。
+  設定したBase DNから同じ`sAMAccountName`のperson/userを取得し、一致を確認する。検索用のサービスアカウントは使わない。
+- [AD認証追加SQL](./database/20261215_add_ad_authentication.sql)は`m_tanto.auth_provider`を追加する。既存行の認証は`local`のままで、パスワード・権限・セッションを変更しない。
+  AD行の`password_hash`はNULL、`password_change_required`はfalseとするCHECK制約を持つ。
+- 未登録IDでAD認証に成功すると、既存の担当者管理ロック・10桁自動採番・変更履歴を使い、編集者として自動登録する。
+  既存のローカルIDをADで上書きしない。無効・期間外・停止中のAD担当者を自動復活させない。
+  管理者が後から変更した権限は再ログイン時にも保持する。
+- ローカル認証はscrypt、AD認証は入力パスワードを正規化せずADへ渡す。AD障害時のローカルフォールバックはなく、接続・TLS・検索の障害は503で明示する。
+- ADパスワードの変更・再設定とADログオンIDの変更を本アプリでは拒否する。自動登録には有効なローカル管理者を必要とし、最後の有効なローカル管理者も保護する。
+- LDAPS、またはLDAP＋StartTLSを既定とし、TLS 1.2以上・証明書検証を有効にする。
+  `CUSTOMIZE_MANAGER_AD_ALLOW_INSECURE=1`を明示したLDAP URLだけは平文接続を許可する。ブラウザー側のHTTP許可とは独立している。
+- セッション・認可・監査の仕組みは共通で、AD側の無効化を既存セッションへ即時同期しない。緊急時は担当者マスタも無効化する。
+- 専用DBでの検証後、承認済みの本番DBへ追加SQLと指定管理者のID変更を反映し、本アプリのみ更新・起動した。
+  既存のパスワード・担当者コード・権限・他の担当者のセッションは保持する。接続設定と導入順は[frontend/README.md](./frontend/README.md)を参照。
+
+専用DBと検証版で、利用者本人の実ADログイン・編集者自動登録・セッション発行・ADパスワード非保存を確認した。
+認証テスト10件（実DB・通信回帰を含む）、型・lint・ビルド・ZIP検証は成功。分離検証環境は片付け済み。
+本番では1ボタン画面・Microsoft経路404・未認証API拒否と、利用者本人のADログイン・初回編集者登録・ローカル管理者ログインを確認した。
+ADアカウントの初回編集者登録と、その後の管理者による権限変更を変更履歴で区別して確認している。本番アプリの実DB接続先も既存の`postgres`である。
+実認証には承認済みの平文LDAP389を使用し、LDAPS／StartTLSの実接続成功は未確認である。
 
 ## 1. 全体構成図
 
@@ -285,7 +311,6 @@ frontend\app\
   api\                              Route Handlers（12ファイル）
     auth\login\route.ts        13行  POST   ログイン
     auth\logout\route.ts       11行  POST   ログアウト
-    auth\microsoft\route.ts     5行  GET    501（準備中）
     auth\password\route.ts     13行  POST   本人のパスワード変更
     auth\session\route.ts       8行  GET    ログイン状態の取得
     corporations\route.ts      31行  GET・PATCH（POST・PUT・DELETE は405）
@@ -304,7 +329,8 @@ frontend\app\
     password-change-form.tsx   40行  PasswordChangeForm
     search-panel.tsx           87行  SearchPanel
     staff-maintenance.tsx     180行  StaffMaintenance
-  lib\                              共通ライブラリ（9ファイル）
+  lib\                              共通ライブラリ（規模は旧スナップショット）
+    ad.server.ts                     AD認証・本人情報の取得
     api.server.ts              94行  API共通処理（応答・エラー変換・入力受信・Cookie）
     auth.server.ts            139行  認証・セッション
     client-api.ts              38行  ブラウザー側のfetchラッパー
@@ -471,7 +497,7 @@ IT\
 | --- | --- | --- | --- |
 | `lib/customizations.ts`（394行） | 項目定義（ヘッダ40項目・ボディ34項目・検索項目59）、画面とAPIで共通の型、入力の検証と正規化（検索条件・明細更新・区分マスタ入力・書込み元の確認）、表示値の整形、入力エラー型。`server-only` なし（ブラウザーも使用） | `HEADER_FIELDS`(14)・`BODY_FIELDS`(63)・`SEARCH_FIELDS`(148)・`INITIAL_SEARCH`(143)、型 `FieldDefinition`(4)・`MasterRow`(106)・`Metadata`(124)・`SearchConditions`(134)・`SearchResult`(169)・`RecordKey`/`RecordDetail`/`RecordPatch`(176-188)・`HistoryRow`(190)・`MasterInput`(201)、`normalizeSearch`(210)・`displayValue`(214)・`InputError`(229)・`validateWriteOrigin`(238)・`objectInput`(252)・`productCode`(272)・`recordKey`(277)・`parseRecordPatch`(314)・`parseSearch`(327)・`parseMasterInput`(375) | 画面（page.tsx・corporation-dialog・corporation-table・customization-form・master-maintenance・search-panel・staff-maintenance）、lib（customizations-db.server・api.server・auth.server・staff・staff-db.server）、api（corporations・history・masters）、tests（management・authentication・server-operations） |
 | `lib/customizations-db.server.ts`（365行） | DB接続プールの生成と接続設定の解決、トランザクション実行、メタデータ・検索・詳細・更新・履歴・区分マスタ保存のSQL。`server-only` | `DatabaseConfigurationError`(18)・`getDatabasePool`(25)・`inTransaction`(64)・`getMasters`(81)・`getMetadata`(93)・`searchWhere`(124)・`searchRecords`(152)・`getRecord`(179)・`updateRecord`(237)・`getHistory`(289)・`saveMaster`(314)。非export：`writeHistory`(202)・`changedValues`(216)・`validateMasters`(224)・`masterIsUsed`(301) | lib（api.server・auth.server・staff-db.server）、api（corporations・history・masters・metadata・staff・staff/password・staff/unlock）、scripts/manage-admin.mts、tests（management・authentication・auth-http） |
-| `lib/api.server.ts`（94行） | Route Handler共通のHTTP処理：JSON応答（`Cache-Control: no-store`）、例外のHTTP応答への変換、更新系リクエスト本文の受信と検証（Content-Type・Origin・サイズ・UTF-8）、セッションCookieの読取・設定・削除、ログイン系操作のHTTPS要求、API認可の入口。`server-only` | `json`(13)・`apiFailure`(17)・`mutationInput`(33)・`sessionToken`(65)・`requireApiUser`(69)・`requireCredentialTransport`(74)・`setSessionCookie`(81)・`clearSessionCookie`(89) | api の全Route Handler（`auth/microsoft` は `json` のみ） |
+| `lib/api.server.ts`（94行） | Route Handler共通のHTTP処理：JSON応答（`Cache-Control: no-store`）、例外のHTTP応答への変換、更新系リクエスト本文の受信と検証（Content-Type・Origin・サイズ・UTF-8）、セッションCookieの読取・設定・削除、ログイン系操作のHTTPS要求、API認可の入口。`server-only` | `json`(13)・`apiFailure`(17)・`mutationInput`(33)・`sessionToken`(65)・`requireApiUser`(69)・`requireCredentialTransport`(74)・`setSessionCookie`(81)・`clearSessionCookie`(89) | api の全Route Handler |
 | `lib/auth.server.ts`（139行） | ログイン認証（パスワード照合・失敗回数・15分停止・セッション発行）、セッション検証、ログアウト、本人のパスワード変更。`server-only` | `SESSION_COOKIE`(9)・`LoginAttempt`(24)・`attemptLogin`(54)・`loginWithPassword`(86)・`getSessionUser`(93)・`requireSession`(107)・`logoutSession`(118)・`attemptPasswordChange`(122)・`changeOwnPassword`(135) | lib/api.server（`SESSION_COOKIE`・`requireSession`）、api（auth/login・auth/logout・auth/password・auth/session）、tests/authentication.test.mts |
 | `lib/password.server.ts`（38行） | scryptによるパスワードのハッシュ化と照合（N=32768・r=8・p=3、ソルト16バイト、鍵長64バイト）、セッショントークンの生成（32バイト乱数のbase64url）・SHA-256ハッシュ化・形式検査（43文字）。`server-only` | `PARAMETERS`(4)・`hashPassword`(15)・`verifyPassword`(21)・`createSessionToken`(34)・`sessionHash`(35)・`validSessionToken`(36) | lib（auth.server・staff-db.server）、tests（authentication・auth-http） |
 | `lib/staff.ts`（178行） | 担当者・認証の型と定数（権限3種・セッション8時間・パスワード5〜128文字・ログイン失敗5回）、権限判定、担当者・ログイン・パスワードの入力検証。`server-only` なし（ブラウザーも使用） | `StaffRole`(3)・`ROLE_NAMES`(4)・`SESSION_SECONDS`(5)・`PASSWORD_MIN`(6)・`PASSWORD_MAX`(7)・`MAX_LOGIN_FAILURES`(8)・`SessionUser`(10)・`StaffRow`(19)・`StaffInput`(37)・`AuthError`(53)・`canEdit`(62)・`requireRole`(66)・`passwordValue`(101)・`parseLogin`(118)・`staffVersion`(126)・`staffCode`(134)・`parseStaff`(140)・`parseStaffAction`(167)・`parsePasswordChange`(174) | 画面（page.tsx・login-form・master-maintenance・password-change-form・staff-maintenance）、lib（api.server・auth.server・staff-db.server・customizations-db.server）、api（auth/login・auth/password・staff・staff/password・staff/unlock）、scripts/manage-admin.mts、tests（authentication・management・auth-http） |
@@ -481,7 +507,7 @@ IT\
 
 ### 4.2 Webアプリ：Route Handlers（app/api）
 
-すべてのRoute Handlerは、処理全体を `try { … } catch (error) { return apiFailure(error); }` で囲む（`microsoft` を除く）。成功応答は `json()` を通り `Cache-Control: no-store` が付く。
+すべてのRoute Handlerは、処理全体を `try { … } catch (error) { return apiFailure(error); }` で囲む。成功応答は `json()` を通り `Cache-Control: no-store` が付く。
 
 | パス | メソッド | 認可 | 処理の流れ |
 | --- | --- | --- | --- |
@@ -489,7 +515,6 @@ IT\
 | `/api/auth/logout` | POST | なし（Cookieのトークンを失効） | `mutationInput(request, 4096)` → `logoutSession` → `clearSessionCookie` |
 | `/api/auth/password` | POST | セッション必須（全権限。初期パスワード未変更でも可） | `requireCredentialTransport` → `parsePasswordChange(mutationInput(request, 4096))` → `changeOwnPassword` → `clearSessionCookie` |
 | `/api/auth/session` | GET | なし（未ログインは `user: null`） | `getSessionUser(Cookieのトークン)` → `{ user }` |
-| `/api/auth/microsoft` | GET | なし | 501と固定メッセージ（コード `MICROSOFT_AUTH_NOT_CONFIGURED`） |
 | `/api/corporations` | GET | admin・editor・viewer | `requireApiUser` → `detail=1` なら `getRecord(recordKey(クエリ))`、それ以外は `parseSearch` → `searchRecords` |
 | `/api/corporations` | PATCH | admin・editor | `requireApiUser(["admin","editor"])` → `parseRecordPatch(mutationInput(request))` → `inTransaction`（内で `requireApiUser(…, client, true)` → `updateRecord`） |
 | `/api/corporations` | POST・PUT・DELETE | — | 405と固定メッセージ（新規登録・全体更新・削除は不可） |
@@ -1283,7 +1308,7 @@ sequenceDiagram
 | --- | --- | --- |
 | セッション確認 | 画面の初回表示で `GET /api/auth/session` → `getSessionUser`。Cookieがない・形式が不正なトークンは、SQLを発行せず `user: null` を返す。有効なら担当者情報（`session_expires_at` を含む）を返す | `page.tsx:95-103`、`lib/auth.server.ts:93-105`、`lib/password.server.ts:36-38` |
 | ログイン | `POST /api/auth/login`（`{ logonId, password }`）：`requireCredentialTransport`（本番でHTTPが許可されていないときHTTPSを要求）→ `parseLogin`（ログオンIDは小文字化・30文字以内・`[a-z0-9_.@-]`）→ `loginWithPassword` → `setSessionCookie` | `app/api/auth/login/route.ts`、`lib/staff.ts:118-124` |
-| 認証処理 | `passwordWork`（同時に4件まで。超過は429）→ `inTransaction(attemptLogin)`：`m_tanto` を `LOWER(logon_id)` で `FOR UPDATE` 取得し、`scrypt` で照合（担当者が存在しない場合もダミーハッシュに対して照合を実行）。担当者が使用不可（無効・有効期間外）またはログイン停止中なら失敗。パスワード不一致は `failed_attempts` を加算し、5回に達すると `locked_until` を15分後にする。この失敗カウンターは、`attemptLogin` が失敗を戻り値で返してコミットされた後に、`AuthError`（401）が送出される | `lib/auth.server.ts:34-91` |
+| 認証処理 | `passwordWork`（同時に4件まで。超過は429）→ `inTransaction(attemptLogin)`。既存のローカル担当者はscryptで照合し、ADへの切替はしない。AD担当者と未登録IDはADで本人認証し、未登録の場合は管理ロック下で編集者を自動登録する。無効・期間外・停止中の既存担当者は拒否する。登録済み担当者のパスワード不一致は失敗回数を加算し、5回で15分停止する。失敗回数のコミット後に401を返す。AD障害は503で、失敗回数を加算しない | `lib/auth.server.ts`、`lib/ad.server.ts`、`lib/staff-db.server.ts` |
 | セッション発行 | 成功時：`failed_attempts` を0、`locked_until` を `NULL`、`last_login_at` を更新。期限切れセッションを全件削除し、リクエストに付いていた旧セッションを削除。32バイト乱数のトークンを生成し、SHA-256のハッシュと `auth_version`・有効期限（現在＋8時間）を `wg_auth_session` に挿入。Cookie `customize_session` は `HttpOnly`・`SameSite=Lax`・`path=/`・`maxAge=28800`、`Secure` は本番かつ `CUSTOMIZE_MANAGER_ALLOW_HTTP` が `1` でないときだけ付く | `lib/auth.server.ts:61-76`、`lib/api.server.ts:81-87`、`lib/transport.ts` |
 | ログアウト | `POST /api/auth/logout` → `wg_auth_session` の該当行を削除し、Cookieを失効（`maxAge: 0`） | `lib/auth.server.ts:118-120`、`lib/api.server.ts:89-94` |
 | 本人のパスワード変更 | `POST /api/auth/password`（`{ currentPassword, password, passwordConfirm }`）→ `changeOwnPassword`：`passwordWork` → `inTransaction(attemptPasswordChange)`：担当者管理のアドバイザリーロック → セッション検証（`FOR SHARE`、初期パスワード未変更でも可）→ 現在のパスワードを照合（不一致は失敗カウンターを加算して失敗）→ 現在と同じ新パスワードは拒否 → `setStaffPassword`（`auth_version`・`record_version` を加算、失敗回数・停止を解除、全セッションを削除、履歴を記録）。Cookieを失効し、画面は再ログインを求める | `lib/auth.server.ts:122-139`、`lib/staff-db.server.ts:141-155` |
@@ -1676,7 +1701,7 @@ IISのアクセスログ・エラーログ、PostgreSQLのサーバーログに�
 | pgエラー `55P03`（ロック待ち超過） | DB | 503 | 「ほかの操作がデータを更新中です。少し待ってから再実行してください。」 | なし |
 | 上記以外のすべての例外 | — | 503 | 「Cus一覧DBの処理に失敗しました。接続設定・ネットワークを確認して再実行してください。」 | なし |
 
-- 状態コードの使い分け（ソースで使われているもの）：400（形式不正）、401（未ログイン・期限切れ・認証失敗）、403（権限なし・初期パスワード未変更・書込み元の不一致・HTTPS要求）、404（対象なし）、405（`/api/corporations` の `POST`・`PUT`・`DELETE`）、409（版の不一致・重複・区分値の無効・最後の管理者の保護など）、413（本文が大きすぎる）、415（JSON以外）、429（パスワード処理の同時実行が上限の4件を超過）、501（`/api/auth/microsoft`）、503（DB関連・想定外）。
+- 状態コードの使い分け（ソースで使われているもの）：400（形式不正）、401（未ログイン・期限切れ・認証失敗）、403（権限なし・初期パスワード未変更・書込み元の不一致・HTTPS要求）、404（対象なし）、405（`/api/corporations` の `POST`・`PUT`・`DELETE`）、409（版の不一致・重複・区分値の無効・最後の管理者の保護など）、413（本文が大きすぎる）、415（JSON以外）、429（パスワード処理の同時実行が上限の4件を超過）、503（AD接続・DB関連・想定外）。API一覧の旧スナップショットと異なる経路は0.4・0.5節を参照する。
 - ログイン失敗の応答文言は、ログオンID不明・パスワード不一致・担当者無効・ログイン停止中のいずれも同じ固定文言である（`auth.server.ts:12,89`）。
 
 #### 9.1.2 Webアプリ（画面側）
