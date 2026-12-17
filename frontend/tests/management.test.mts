@@ -6,7 +6,8 @@ import { Pool } from "pg";
 import {
     BODY_FIELDS, createSearchCsv, fieldEditable, HEADER_FIELDS, INITIAL_SEARCH, InputError,
     matchingCorporations, masterType, normalizeSearch, parseCorporationInput, parseMasterInput, parseRecordPatch, parseSearch, parseSearchInput,
-    parseVisibleSearchColumns, searchConditionsForMode, searchDisplayValue, searchFields, selectSearchCorporation, validateWriteOrigin,
+    moveSearchColumn, parseSearchColumnLayout, parseVisibleSearchColumns, searchConditionsForMode, searchDisplayValue, searchFields,
+    selectSearchCorporation, validateWriteOrigin,
     type FieldValues, type MasterRow, type ProductCode, type RecordDetail, type SearchRow
 } from "../app/lib/customizations.ts";
 import {
@@ -235,6 +236,31 @@ test("column selections validate saved keys, retain additional fields and reject
     assert.match(searchOrder(conditions), /b\."fse_man_days"::numeric DESC NULLS LAST/);
     assert.match(searchOrder({ ...INITIAL_SEARCH, sort: "head.current_version_kbn" }), /CASE r.product_kbn WHEN '001' THEN '004' ELSE '005' END/);
     assert.throws(() => parseSearchInput({ sort: "body.remarks; DROP TABLE x" }), InputError);
+});
+
+test("column layouts preserve the user's order and widths, append missing columns and reject corrupt saved data", () => {
+    const layout = parseSearchColumnLayout({
+        order: ["status", "actions", "houzin_id", "status"], widths: { status: 165.5, actions: 90 }
+    });
+    assert.deepEqual(layout.order.slice(0, 3), ["status", "actions", "houzin_id"]);
+    assert.equal(layout.order.length, 75);
+    assert.ok(layout.order.includes("body.remarks"));
+    assert.deepEqual(layout.widths, { status: 165.5, actions: 90 });
+    for (const value of [
+        { order: [], widths: {} }, { order: ["unknown"], widths: {} }, { order: ["actions"], widths: null },
+        { order: ["actions"], widths: { unknown: 100 } }, { order: ["actions"], widths: { actions: 59 } },
+        { order: ["actions"], widths: { actions: "100" } }, { order: ["actions"], widths: { actions: Number.NaN } },
+        { order: ["actions"], widths: { actions: Number.POSITIVE_INFINITY } }
+    ]) assert.throws(() => parseSearchColumnLayout(value), InputError);
+});
+
+test("column moves work in both directions, retain hidden column positions and allow the action column to move", () => {
+    const order = ["actions", "houzin_id", "head.search_memo1", "status"] as const;
+    assert.deepEqual(moveSearchColumn(order, "houzin_id", "status"), ["actions", "head.search_memo1", "status", "houzin_id"]);
+    assert.deepEqual(moveSearchColumn(order, "status", "houzin_id"), ["actions", "status", "houzin_id", "head.search_memo1"]);
+    assert.deepEqual(moveSearchColumn(order, "actions", "status"), ["houzin_id", "head.search_memo1", "status", "actions"]);
+    assert.deepEqual(order, ["actions", "houzin_id", "head.search_memo1", "status"]);
+    assert.throws(() => moveSearchColumn(order, "body.remarks", "status"), InputError);
 });
 
 test("CSV requests do not download JSON failures or success-shaped non-CSV responses", async (context) => {

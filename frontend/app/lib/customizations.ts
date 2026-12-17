@@ -158,6 +158,13 @@ export const SEARCH_COLUMNS = [
 ] as const;
 export type SearchColumnKey = (typeof SEARCH_COLUMNS)[number]["key"];
 export const DEFAULT_SEARCH_COLUMN_KEYS: readonly SearchColumnKey[] = DEFAULT_SEARCH_COLUMNS.map((column) => column.key);
+export type SearchTableColumnKey = SearchColumnKey | "actions";
+export const DEFAULT_SEARCH_COLUMN_ORDER: readonly SearchTableColumnKey[] = ["actions", ...SEARCH_COLUMNS.map((column) => column.key)];
+export const MIN_SEARCH_COLUMN_WIDTH = 60;
+export interface SearchColumnLayout {
+    order: readonly SearchTableColumnKey[];
+    widths: Partial<Record<SearchTableColumnKey, number>>;
+}
 const searchColumnMap = new Map<SearchColumnKey, (typeof SEARCH_COLUMNS)[number]>(
     SEARCH_COLUMNS.map((column) => [column.key, column])
 );
@@ -175,6 +182,41 @@ export function parseVisibleSearchColumns(value: unknown): SearchColumnKey[] {
     }
     return SEARCH_COLUMNS.filter((column) => value.includes(column.key)).map((column) => column.key);
 }
+
+export function parseSearchColumnLayout(value: unknown): SearchColumnLayout {
+    const input = objectInput(value);
+    onlyKeys(input, ["order", "widths"]);
+    if (!Array.isArray(input.order) || !input.order.length || input.order.length > DEFAULT_SEARCH_COLUMN_ORDER.length) {
+        throw new InputError("保存された列の順序が不正です。列の配置をリセットしてください。");
+    }
+    const order = input.order.map((key: unknown) => {
+        const column = DEFAULT_SEARCH_COLUMN_ORDER.find((known) => known === key);
+        if (!column) throw new InputError("保存された列の順序が不正です。列の配置をリセットしてください。");
+        return column;
+    });
+    const widths: SearchColumnLayout["widths"] = {};
+    for (const [key, width] of Object.entries(objectInput(input.widths))) {
+        const column = DEFAULT_SEARCH_COLUMN_ORDER.find((known) => known === key);
+        if (!column || typeof width !== "number" || !Number.isFinite(width) || width < MIN_SEARCH_COLUMN_WIDTH) {
+            throw new InputError("保存された列幅が不正です。列の配置をリセットしてください。");
+        }
+        widths[column] = width;
+    }
+    return { order: [...new Set([...order, ...DEFAULT_SEARCH_COLUMN_ORDER])], widths };
+}
+
+export function moveSearchColumn(
+    order: readonly SearchTableColumnKey[], source: SearchTableColumnKey, target: SearchTableColumnKey
+): SearchTableColumnKey[] {
+    const sourceIndex = order.indexOf(source);
+    const targetIndex = order.indexOf(target);
+    if (sourceIndex < 0 || targetIndex < 0) throw new InputError("移動する列が不正です。列の配置をリセットしてください。");
+    const next = [...order];
+    next.splice(sourceIndex, 1);
+    next.splice(targetIndex, 0, source);
+    return next;
+}
+
 export interface SearchFilter { field: string; value: string; operator?: SearchOperator; values?: string[] }
 export interface SearchConditions {
     product: string;
